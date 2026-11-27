@@ -5,70 +5,170 @@ An implementation of the ideas in Max Bennett's *A Brief History of Intelligence
 
 Agents are **server-side players** on a Fabric server. They are simulated by the game's own physics and act
 through human-like keyboard actions. Python steps the world in **lockstep** and receives each agent's state, plus
-custom senses such as a diffusing *smell* field.
+custom senses such as a diffusing *smell* field. You can watch everything live with a normal Minecraft client.
 
 ```
- Python (RL code)                           Docker: Fabric 26.3 dedicated server
+ Python (your RL code)                      Docker: Minecraft 26.3 + Fabric dedicated server
  ┌──────────────────────┐  TCP + protobuf   ┌──────────────────────────────────────────────┐
  │ neurogenesis.mc      │ ───────────────►  │ NeuroGenesis mod                             │
  │  McClient.reset/step │  Step{ticks,      │  Lockstep: server waits between ticks        │
  │  actions / configs   │   actions[]}      │  AgentPlayer × N (vanilla physics)           │
  │                      │ ◄───────────────  │  ClientEmulator: keys → vanilla handlers     │
- └──────────────────────┘  StepResult{obs}  │  Arena · food · SmellField · observations    │
+ └──────────────────────┘  StepResult{obs}  │  Arena · food · smell · crafting · obs       │
                                             └──────────────────────────────────────────────┘
 ```
+
+Milestones and open tasks are in [TO-DO.md](TO-DO.md).
+
+## Quick start
+
+Prerequisites:
+- Docker;
+- a JDK ≥ 17 to start Gradle (Gradle downloads the JDK 25 that Minecraft 26.3 needs);
+- Python ≥ 3.11, e.g. the conda env `neurogenesis`.
+
+```bash
+conda activate neurogenesis   # the Python commands need the env where the package is installed
+make py                       # once: pip install -e python[dev]
+make up                       # build the mod, start the server in Docker, wait until it is ready
+make watch                    # agents following the smell of food, at real-time speed
+make down                     # stop and remove the server container
+```
+
+`make up` sets `EULA=TRUE` in `docker/mc/compose.yaml`. That means you accept
+[Mojang's EULA](https://aka.ms/MinecraftEULA). The server and the agents need no Minecraft account.
+
+## Commands
+
+### Make targets
+
+| Command | What it does | Needs the conda env |
+|---|---|---|
+| `make up` | Builds the mod, starts the Docker server, waits for the control port | no |
+| `make down` | Stops and removes the server container (the world volume is kept) | no |
+| `make logs` | Follows the server log | no |
+| `make mod` | Builds the mod (`mod/build/dist/neurogenesis-*.jar`) and runs the Java unit tests | no |
+| `make dev-server` | Runs a development server from Gradle instead of Docker (same ports) | no |
+| `make proto` | Regenerates the Python protobuf code from `proto/` | no |
+| `make py` | Installs the Python package (editable) with test dependencies | yes |
+| `make test` | Unit tests (Java and Python) | yes |
+| `make itest` | Integration tests against a running server | yes |
+| `make bench` | Lockstep throughput benchmark | yes |
+| `make watch` | Three smell-following agents at real-time speed (`scripts/watch.py --help` for options) | yes |
+
+### Server and in-game commands
+
+| Command | What it does |
+|---|---|
+| `docker exec neurogenesis-mc rcon-cli op <YourName>` | Gives your Minecraft account operator rights |
+| `docker exec neurogenesis-mc rcon-cli "<command>"` | Runs any server command from a terminal |
+| `docker compose -f docker/mc/compose.yaml down -v` | Removes the server **and** its world data |
+| `NG_PACE=20 make up` | Starts with lockstep limited to real time |
+| `/ng status` | Session, episode tick, agents and pace |
+| `/ng pace <ticks/s>` | Limits lockstep speed: 20 = real time, 0 = unlimited |
+| `/tp @s 12 72 12` | Teleports you above the arena (it spans x and z from 0 upwards at y = 64) |
+| `/spectate <agent>` | Looks through an agent's eyes (the view lags 2–4 ticks) |
+
+In game, press **T** (or **/**) to open the chat, type the command and press Enter. `/ng` and `/tp` need
+operator rights.
+
+## Watching the agents
+
+With a purchased Minecraft: Java Edition, set to version **26.3** in the launcher:
+
+1. `make up`, then join `localhost:25565` (Multiplayer → Add Server). You arrive as a spectator.
+2. Give yourself operator rights (see the commands above).
+3. `make watch`, then `/tp @s 12 72 12` or `/spectate worm0`.
+
+Things to know:
+- Agents exist only while a Python client is connected.
+- Join while a script is stepping (or before it starts), because logging in needs ticks to run.
+- If Python pauses for more than about 30 s, your client may time out.
+
+## Repository structure
+
+```
+NeuroGenesis/
+├── proto/neurogenesis/mc/v1/   protocol: control (requests/responses), action, observation, arena, common
+├── mod/                        Fabric mod (Gradle, Java 25), runs inside the server
+├── python/                     Python package `neurogenesis` and its tests
+├── docker/mc/compose.yaml      the dedicated server (itzg/minecraft-server image)
+├── scripts/                    watch.py, bench_steps.py, gen_proto.sh
+├── Makefile                    the commands above
+├── README.md
+└── TO-DO.md                    milestones and open tasks
+```
+
+### What happens in one step
+
+```
+Python: mc.step(actions)
+  → net/ControlServer       receives the request on a socket thread, hands it to the server thread
+  → sim/Lockstep            the server waits between ticks; a Step allows exactly N ticks
+  → sim/EpisodeManager      gives each agent its keys for the step
+  → for each tick:
+      agent/AgentPlayer.tick()
+        input/ClientEmulator   turns keys into what a real client would send (attack, use, menu clicks,
+                               recipe book) and passes it to the server's own handlers
+        vanilla physics        moves the agent (sprint and sneak rules come from the emulator)
+      EpisodeManager.afterTick  deaths, food respawn, the smell field spreads
+  → obs/ObservationBuilder  builds every agent's state
+  → reply to Python: StepResult
+```
+
+### The mod (`mod/src/main/java/neurogenesis/mc/`)
+
+| Package | Contents |
+|---|---|
+| `NeuroGenesisMod`, `Config` | Entry point. Starts the control socket with the server, registers `/ng`, reads `NG_*` settings |
+| `net/` | TCP socket and message framing; one Python client at a time |
+| `sim/` | **Lockstep**: the tick barrier and pacing. **EpisodeManager**: reset, actions, per-tick bookkeeping, observations. **Vocab**: id tables for Python |
+| `agent/` | **AgentPlayer**: a server-side player, fully simulated on the server, that records events. **AgentManager**: spawn, reset, remove. **AgentConnection**: a connection with no client behind it |
+| `input/` | **AgentInput**: keys held this step plus one-off actions. **ClientEmulator**: copies the real client's behaviour (mining timing, use repeat, menus, recipe book). **Crosshair**: what the agent looks at |
+| `crafting/` | **RecipeIndex**: all recipes with ids and stations. **RecipePolicy**: the `all` / `vanilla` unlock flag. **CraftableTracker**: the cached "craftable now" list |
+| `arena/` | Walled arena building; food placement and respawn |
+| `sense/` | **SmellField**: the diffusing smell. **SmellSense**: the left and right antennas |
+| `obs/` | Turns an agent into its observation message |
+| `world/` | World settings for episodes (game rules); the `/ng` command |
+| `mixin/` | Small vanilla patches: the barrier hook, auto-accepting agent teleports, knockback for agents, no "pause when empty" |
+
+### The Python package (`python/src/neurogenesis/mc/`)
+
+| File | Contents |
+|---|---|
+| `client.py` | **McClient**: `reset()`, `step()`, `close()` |
+| `actions.py` | `action()`, `agent()`, `arena()`: build requests without touching protobuf |
+| `crafting.py` | **RecipeBook** lookup, menu slot layouts, `craft()` |
+| `rcon.py` | Sends server console commands (used by `watch.py` for `/ng pace`) |
+| `v1/` | Code generated from `proto/` (`make proto`) |
 
 ## How it works
 
 - **Lockstep.** While a Python client is connected, the server stops at every tick boundary until the next
-  request authorises more ticks. The game runs exactly as fast as Python steps it, with no wall-clock pacing.
-  Console and RCON keep working while it is paused. With no client attached, the server ticks normally.
-- **Agents** (`mod/.../agent`). Each agent is a `ServerPlayer` with a connection that has no client behind it.
-  Unlike a human player, whose movement is simulated by their own client, agents are fully simulated on the
-  server.
-- **Actions** (`mod/.../input`). These are MineRL-style held keys (`forward back left right jump sneak sprint
-  attack use`), plus camera, hotbar, drop, swap-hands, inventory open/close and `click_slot`. A small *client
-  emulator* reproduces what the vanilla client does with key presses: crosshair targeting, block-breaking
-  timing, use-item repeat, sprint rules, sneaking and item-use slowdown. It then passes the resulting "packets"
-  to the server's own handlers, so agents get exactly the server-side validation that human players get.
-- **Observations** (`mod/.../obs`). Python receives the full state of each agent and decides what each agent
-  may perceive:
-  - pose and velocity, health, food, saturation and air;
-  - the inventory (41 slots) and any open container;
-  - the crosshair target and the two smell "antennas";
-  - events: damage, death, consumed, picked up, block broken, crafted, attacked.
-- **Inventory and crafting** (`mod/.../crafting`). Agents craft the way a human does: they open a crafting screen,
-  click a recipe in vanilla's recipe book (the server moves the ingredients into the grid), and take the result.
-  The `PlaceRecipe` action is that click.
-  - **Recipe book contents** are set per agent: `recipes="all"` (default) unlocks everything each episode;
-    `"vanilla"` starts empty and unlocks recipes through vanilla's advancements as ingredients are obtained.
-  - **Observations:** with `reset(..., craftable=True)`, each agent also gets the list of recipes it could
-    place right now, which is what the recipe book highlights. Observations also include durability for every
-    inventory slot.
-  - **Raw clicks still work:** `click_slot` remains available for anything the recipe book doesn't cover.
-- **Arena** (`mod/.../arena`). Each reset builds a seeded walled arena in a void world and places food (items or
-  blocks). Food can respawn when eaten.
-- **Smell** (`mod/.../sense`). This is a 2-D diffusion and decay field emitted by food, with walls that let no
-  smell through. It is sampled at two antennas to the left and right of the head, which is enough for
-  bilateral chemotaxis: the "steering" breakthrough.
+  request allows more ticks. It runs as fast as Python steps it, or at the pace set with `/ng pace`. Console and
+  RCON keep working while it is paused. With no client attached, the server ticks normally.
+- **Agents** are `ServerPlayer`s with a connection that has no client behind it. Unlike a human, whose movement
+  is simulated by their own client, they are fully simulated on the server.
+- **Actions:**
+  - MineRL-style held keys: `forward back left right jump sneak sprint attack use`;
+  - one-off actions: camera, hotbar, drop, swap hands, inventory open/close, `click_slot`, and recipe-book
+    placement.
+  The client emulator does what the vanilla client does with key presses, then calls the server's own packet
+  handlers. Agents therefore get exactly the server-side rules that human players get.
+- **Observations:** Python receives each agent's full state and decides what each agent may perceive:
+  - pose and velocity, health, food, saturation, air;
+  - inventory (41 slots, with durability) and any open container;
+  - crosshair target and the smell antennas;
+  - events: damage, death, consumed, picked up, block broken, crafted, attacked, recipe unlocked;
+  - optionally, the list of recipes craftable right now.
+- **Crafting** works as it does for a human: open a crafting screen, click a recipe in the recipe book, take the
+  result. Which recipes the book contains is set per agent: `recipes="all"` (default) or `"vanilla"`, where
+  recipes unlock as ingredients are obtained.
+- **Arena and smell:** each reset builds a seeded walled arena in a void world and places food. The food emits
+  a 2-D smell that diffuses and decays, and walls block it. The smell is sampled at two antennas, enough for
+  bilateral chemotaxis: the steering breakthrough.
 
-## Quick start
-
-Prerequisites: Docker, a JDK ≥ 17 to start Gradle (Gradle downloads the JDK 25 that Minecraft 26.3 needs), and
-Python ≥ 3.11.
-
-```bash
-make py          # pip install -e python[dev]
-make up          # build the mod, start the server in Docker, wait for the control port
-make itest       # integration tests against the running server
-make bench       # lockstep throughput
-make down
-```
-
-`make up` sets `EULA=TRUE` in `docker/mc/compose.yaml`. That means you accept
-[Mojang's EULA](https://aka.ms/MinecraftEULA). The server and the agents need no Minecraft account. Watching
-the world with the game client requires a purchased Minecraft: Java Edition. Connect to `localhost:25565`;
-humans join in spectator mode.
+## Python examples
 
 ```python
 from neurogenesis.mc import McClient
@@ -85,7 +185,7 @@ with McClient() as mc:
             break
 ```
 
-Crafting with the recipe book (see `neurogenesis.mc.crafting` for slot layouts and recipe lookup):
+Crafting with the recipe book:
 
 ```python
 from neurogenesis.mc.crafting import RecipeBook, craft
@@ -96,41 +196,10 @@ r = mc.step([craft(0, book.find("minecraft:oak_planks"), all=True)])   # open in
 print([book.result_name(book[i]) for i in r.obs[0].craftable])        # e.g. crafting_table, stick, ...
 ```
 
-## Watching the agents
-
-With a purchased Minecraft: Java Edition, set to version **26.3** in the launcher:
-
-1. `make up`, then join `localhost:25565` (Multiplayer → Add Server). You arrive as a spectator.
-2. Give yourself operator rights: `docker exec neurogenesis-mc rcon-cli op <YourName>`.
-3. `make watch` runs three smell-following agents at real-time speed. In game, use `/tp @s 12 72 12` or
-   `/spectate worm0`.
-
-Debug commands (operator level 2):
-- `/ng status` shows the session, episode and agents.
-- `/ng pace 20` slows lockstep to real time; `/ng pace 0` removes the limit. You can also set it at startup
-  with `NG_PACE=20 make up`.
-
-Things to know:
-- Agents exist only while a Python client is connected.
-- Join while a script is stepping (or before it starts), because logging in needs ticks to run.
-
-## Repository layout
-
-| Path | Contents |
-|---|---|
-| `proto/neurogenesis/mc/v1/` | Protocol schema (length-prefixed protobuf over TCP) |
-| `mod/` | Fabric mod (Gradle, Java 25): `net`, `sim` (lockstep, episodes), `agent`, `input`, `arena`, `sense`, `obs`, `mixin` |
-| `python/` | `neurogenesis` package: client, action/config helpers, generated protobuf, tests |
-| `docker/mc/` | Docker Compose for the dedicated server (`itzg/minecraft-server`) |
-| `scripts/` | Protobuf generation, benchmark |
-
-The development server runs without Docker: `make dev-server` (or `cd mod && ./gradlew runServer`, plus
-`-PwithCarpet` to load Carpet for debugging).
-
 ## Validation
 
-- **Java unit tests:** the smell field (`./gradlew test`): mass conservation, symmetry, the analytic decay
-  length and stability.
+- **Java unit tests** (`make mod`): the smell field (mass conservation, symmetry, analytic decay length,
+  stability).
 - **Integration tests** (`make itest`) against a live server, compared with Minecraft Wiki values:
 
 | Check | Result |
@@ -140,15 +209,13 @@ The development server runs without Docker: `make dev-server` (or `cd mod && ./g
 | Jump apex | 1.252 blocks |
 | Grass block mined by hand | 18 ticks |
 | Apple | Eaten in 32 ticks, +4 food |
-| Crafting | Planks crafted with `click_slot` in the 2×2 grid |
 | Death | Terminal, or respawn if configured |
 | Punch between agents | Damage and knockback |
-| End-to-end chemotaxis | A smell-following agent reaches the food |
-| Recipe book | Planks → crafting table and sticks in the 2×2 grid; table placed and opened → wooden pickaxe |
-| Furnace | Raw iron smelted in 200 ticks |
-| Craftable mask | Correct and cached; recomputing costs about 0.15 ms per agent when an inventory changes |
-| Tool wear | Durability drops after mining |
+| Smell following | A smell-following agent reaches the food |
+| Crafting | `click_slot` in the 2×2 grid; recipe book in the 2×2 grid, on a crafting table and in a furnace |
+| Craftable list | Correct and cached; recomputing costs about 0.15 ms per agent when an inventory changes |
 | Vanilla recipe progression | The torch stays locked with coal and a stick until a stone pickaxe is picked up, and is locked again next episode |
+| Pacing | 10 ticks at `/ng pace 20` take about 0.5 s |
 
 - **Throughput** (laptop, 1 tick per step, random actions, Docker):
 
@@ -158,21 +225,20 @@ The development server runs without Docker: `make dev-server` (or `cd mod && ./g
 | 16 | ≈ 240–300 | ≈ 3,900–4,800 |
 | 64 | ≈ 130 | ≈ 8,200 |
 
-## Roadmap
+## Next steps
 
-- **M1 (this):** headless simulation core: lockstep, agents, actions, arena, smell, Docker.
-- **M1.5 (this):** inventory and crafting: recipe-book action, unlock policy, craftable mask, durability.
-- **M2:** vision. First the "host client": the same mod inside a client's integrated server, rendering every
-  agent's first-person view per tick. Measure its limits, then decide whether separate camera clients are needed.
-- **M3:** RL framework integration: Gymnasium and PettingZoo wrappers, task modules with rewards (starting with
-  steering), and vectorisation across servers.
+1. **Steering: the first learned breakthrough.** A Gymnasium/PettingZoo wrapper and a "worm" task (smell and
+   hunger in; forward and turn out; food as reward), trained with PPO, so the behaviour in `make watch` is
+   learned instead of hand-coded.
+2. **M2, vision.** Real Minecraft rendering of each agent's first-person view, needed from the second
+   breakthrough (reinforcing, early vertebrates) on. Start with a "host client", measure its limits, then decide
+   whether separate camera clients are needed.
+3. **M3, RL integration.** More tasks, vectorisation across servers, and experiment tracking.
 
-Known gaps: piercing weapons (spears) and custom attack ranges are not emulated yet, bit-exact replay is not
-guaranteed (vanilla has asynchronous chunk and lighting work), and human spectators may time out if Python
-pauses for more than about 30 s.
+Details and the backlog are in [TO-DO.md](TO-DO.md).
 
 ## Licences
 
-Parts of the agent code are adapted from [Carpet](https://github.com/gnembon/fabric-carpet) (MIT); see
-`mod/THIRD_PARTY_NOTICES`. Minecraft is © Mojang; do not redistribute Minecraft jars. The Docker image downloads
-them at startup.
+No project licence has been chosen yet. Parts of the agent code are adapted from
+[Carpet](https://github.com/gnembon/fabric-carpet) (MIT); see `mod/THIRD_PARTY_NOTICES`. Minecraft is © Mojang;
+do not redistribute Minecraft jars. The Docker image downloads them at startup.
