@@ -25,3 +25,6 @@ dist/
 *.log
 hs_err_*.log
 crash-reports/
+
+# Videos (README media is a GIF in res/videos)
+*.mp4

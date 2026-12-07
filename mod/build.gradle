@@ -11,6 +11,17 @@ repositories {
 	exclusiveContent {
 		forRepository {
 			maven {
+				name = 'Nucleoid'
+				url = 'https://maven.nucleoid.xyz/'
+			}
+		}
+		filter {
+			includeGroup 'xyz.nucleoid'
+		}
+	}
+	exclusiveContent {
+		forRepository {
+			maven {
 				name = 'Modrinth'
 				url = 'https://api.modrinth.com/maven'
 			}
@@ -50,6 +61,10 @@ dependencies {
 	// Protocol messages (shared schema in ../proto); bundled into the mod jar (jar-in-jar).
 	implementation "com.google.protobuf:protobuf-java:${project.protobuf_version}"
 	include "com.google.protobuf:protobuf-java:${project.protobuf_version}"
+
+	// Runtime levels for scenes (NucleoidMC Fantasy, LGPL-3.0); bundled as a separate, replaceable jar (jar-in-jar).
+	implementation "xyz.nucleoid:fantasy:${project.fantasy_version}"
+	include "xyz.nucleoid:fantasy:${project.fantasy_version}"
 
 	testImplementation platform("org.junit:junit-bom:${project.junit_version}")
 	testImplementation 'org.junit.jupiter:junit-jupiter'

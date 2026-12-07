@@ -24,7 +24,7 @@ import net.minecraft.world.phys.Vec3;
 
 import neurogenesis.mc.crafting.RecipePolicy;
 import neurogenesis.mc.proto.v1.AgentConfig;
-import neurogenesis.mc.proto.v1.GameMode;
+import neurogenesis.mc.scene.SceneSpec;
 
 /** Spawns, resets and removes agents. Agents keep their entity across resets when the name is unchanged. */
 public final class AgentManager {
@@ -48,16 +48,31 @@ public final class AgentManager {
 		return agents.get(id);
 	}
 
-	/** Makes the agent list match {@code configs} (by index), placing each agent at {@code spawns[i]}. */
-	public void reset(ServerLevel level, List<AgentConfig> configs, List<Vec3> spawns, List<Float> yaws) {
+	/** Rejects bad agent configs before anything in the world is changed. */
+	public static void validate(List<AgentConfig> configs) {
 		for (AgentConfig config : configs) {
 			if (!NAME.matcher(config.getName()).matches()) {
 				throw new IllegalArgumentException("invalid agent name '" + config.getName() + "' (1-16 chars of [A-Za-z0-9_])");
+			}
+			for (var stack : config.getInventoryList()) {
+				Identifier id = Identifier.tryParse(stack.getId());
+				if (id == null || BuiltInRegistries.ITEM.getOptional(id).isEmpty()) {
+					throw new IllegalArgumentException("unknown item " + stack.getId());
+				}
 			}
 		}
 		if (configs.stream().map(AgentConfig::getName).distinct().count() != configs.size()) {
 			throw new IllegalArgumentException("agent names must be unique");
 		}
+	}
+
+	/**
+	 * Makes the agent list match {@code configs} (by index), placing each agent at {@code spawns[i]} in {@code level}
+	 * (agents already present move there, across levels if needed). {@code defaultMode} applies to agents that do
+	 * not set a game mode.
+	 */
+	public void reset(ServerLevel level, List<AgentConfig> configs, List<Vec3> spawns, List<Float> yaws, GameType defaultMode) {
+		validate(configs);
 		// Remove agents whose slot changed name or disappeared.
 		for (int i = agents.size() - 1; i >= 0; i--) {
 			if (i >= configs.size() || !agents.get(i).getGameProfile().name().equals(configs.get(i).getName())) {
@@ -70,7 +85,7 @@ public final class AgentManager {
 			if (i >= agents.size()) {
 				agents.add(agent);
 			}
-			resetAgent(agent, level, config, spawns.get(i), yaws.get(i));
+			resetAgent(agent, level, config, spawns.get(i), yaws.get(i), defaultMode);
 		}
 	}
 
@@ -101,13 +116,13 @@ public final class AgentManager {
 		return agent;
 	}
 
-	private void resetAgent(AgentPlayer agent, ServerLevel level, AgentConfig config, Vec3 pos, float yaw) {
+	private void resetAgent(AgentPlayer agent, ServerLevel level, AgentConfig config, Vec3 pos, float yaw, GameType defaultMode) {
 		agent.stopUsingItem();
 		agent.closeContainer();
 		agent.stopRiding();
 		agent.clearEpisodeState();
 		agent.setRespawnOnDeath(config.getRespawnOnDeath());
-		agent.gameMode.changeGameModeForPlayer(gameType(config.getGameMode()));
+		agent.gameMode.changeGameModeForPlayer(config.hasGameMode() ? SceneSpec.gameType(config.getGameMode()) : defaultMode);
 		agent.getAbilities().flying = false;
 		agent.onUpdateAbilities();
 		agent.removeAllEffects();
@@ -149,20 +164,16 @@ public final class AgentManager {
 		agent.setDeltaMovement(Vec3.ZERO);
 		agent.resetFallDistance();
 		agent.teleportTo(level, pos.x, pos.y, pos.z, Set.of(), yaw, 0.0F, true);
+		if (agent.isChangingDimension()) {
+			// A real client confirms the move to another level; agents have none.
+			agent.hasChangedDimension();
+			((AgentListenerHooks) agent.connection).ng$markClientLoaded();
+		}
 		agent.setYHeadRot(yaw);
 		agent.setYBodyRot(yaw);
 	}
 
 	private static void remove(AgentPlayer agent) {
 		agent.connection.onDisconnect(new DisconnectionDetails(Component.literal("NeuroGenesis episode ended")));
-	}
-
-	private static GameType gameType(GameMode mode) {
-		return switch (mode) {
-			case GAME_MODE_ADVENTURE -> GameType.ADVENTURE;
-			case GAME_MODE_CREATIVE -> GameType.CREATIVE;
-			case GAME_MODE_SPECTATOR -> GameType.SPECTATOR;
-			default -> GameType.SURVIVAL;
-		};
 	}
 }

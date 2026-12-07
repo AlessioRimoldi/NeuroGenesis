@@ -5,10 +5,13 @@
 	"mixins": [
 		"ConnectionAccessor",
 		"DedicatedServerMixin",
+		"LevelChunkMixin",
 		"MinecraftServerAccessor",
 		"MinecraftServerMixin",
 		"PlayerKnockbackMixin",
-		"ServerGamePacketListenerImplMixin"
+		"ServerGamePacketListenerImplMixin",
+		"StructureGenerationMixin",
+		"StructureManagerMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

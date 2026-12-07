@@ -5,72 +5,119 @@ import java.util.List;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * A 2-D diffusing scalar field over the arena floor ("smell"). Each game tick: sources emit, the field diffuses
- * (explicit finite differences, sub-stepped for stability) and decays. The arena walls are no-flux boundaries.
+ * A 3-D diffusing scalar field ("smell") over a box of block cells. Each game tick: sources emit, the field diffuses
+ * (explicit finite differences, sub-stepped for stability) and decays. Solid cells and the box faces are no-flux
+ * walls, so smell only travels through air: a wall blocks it unless there is a way around (over or through a gap),
+ * and the decay limits how far that way can be ({@code sqrt(diffusion / decay)} blocks per e-fold).
  *
- * <p>Pure Java with no Minecraft state, so it can be unit-tested. Coordinates are world blocks; the grid covers
- * [originX, originX + sizeX) x [originZ, originZ + sizeZ) with square cells of {@code cellSize} blocks.
+ * <p>Pure Java with no Minecraft state, so it can be unit-tested. Coordinates are world blocks; cell (i, j, k) is the
+ * block (originX + i, originY + j, originZ + k).
  */
 public final class SmellField {
-	private final double originX, originZ, cellSize;
-	private final int nx, nz;
-	private final double diffusion, decay, emission;
+	/** Explicit 3-D diffusion is stable for alpha <= 1/6; keep a margin. */
+	private static final double MAX_ALPHA = 0.16;
+
+	private final int originX, originY, originZ;
+	private final int nx, ny, nz;
+	private final double decay, emission;
 	private final int substeps;
 	private final double alpha;   // D * dt / dx^2 per substep
+	private final boolean[] solid;
 	private double[] c, next;
 
-	public SmellField(double originX, double originZ, int sizeX, int sizeZ, double cellSize,
+	public SmellField(int originX, int originY, int originZ, int nx, int ny, int nz,
 					  double diffusion, double decay, double emission) {
-		if (cellSize <= 0 || diffusion < 0 || decay < 0 || decay >= 1) {
+		if (nx < 1 || ny < 1 || nz < 1 || diffusion < 0 || decay < 0 || decay >= 1) {
 			throw new IllegalArgumentException("invalid smell parameters");
 		}
 		this.originX = originX;
+		this.originY = originY;
 		this.originZ = originZ;
-		this.cellSize = cellSize;
-		this.nx = Math.max(1, (int) Math.ceil(sizeX / cellSize));
-		this.nz = Math.max(1, (int) Math.ceil(sizeZ / cellSize));
-		this.diffusion = diffusion;
+		this.nx = nx;
+		this.ny = ny;
+		this.nz = nz;
 		this.decay = decay;
 		this.emission = emission;
-		double perTick = diffusion / (cellSize * cellSize);
-		this.substeps = Math.max(1, (int) Math.ceil(perTick / 0.24));
-		this.alpha = perTick / substeps;
-		this.c = new double[nx * nz];
-		this.next = new double[nx * nz];
+		this.substeps = Math.max(1, (int) Math.ceil(diffusion / MAX_ALPHA));
+		this.alpha = diffusion / substeps;
+		this.solid = new boolean[nx * ny * nz];
+		this.c = new double[nx * ny * nz];
+		this.next = new double[nx * ny * nz];
 	}
 
 	public int nx() {
 		return nx;
 	}
 
+	public int ny() {
+		return ny;
+	}
+
 	public int nz() {
 		return nz;
+	}
+
+	public int originY() {
+		return originY;
 	}
 
 	public int substeps() {
 		return substeps;
 	}
 
-	/** Advances one game tick with the given source positions (world coordinates; y ignored). */
-	public void step(List<Vec3> sources) {
-		for (Vec3 s : sources) {
-			int i = cellX(s.x);
-			int k = cellZ(s.z);
-			if (i >= 0 && k >= 0) {
-				c[k * nx + i] += emission;
+	public boolean contains(int x, int y, int z) {
+		return index(x, y, z) >= 0;
+	}
+
+	/** Marks the block at world (x, y, z) solid (blocks smell, holds none) or air. Outside the box: ignored. */
+	public void setSolid(int x, int y, int z, boolean isSolid) {
+		int idx = index(x, y, z);
+		if (idx >= 0) {
+			solid[idx] = isSolid;
+			if (isSolid) {
+				c[idx] = 0;
 			}
 		}
+	}
+
+	public boolean isSolid(int x, int y, int z) {
+		int idx = index(x, y, z);
+		return idx >= 0 && solid[idx];
+	}
+
+	/** Advances one game tick with the given source positions (world coordinates). */
+	public void step(List<Vec3> sources) {
+		for (Vec3 s : sources) {
+			int x = floor(s.x), y = floor(s.y), z = floor(s.z);
+			int idx = index(x, y, z);
+			if (idx >= 0 && solid[idx]) {
+				idx = index(x, y + 1, z); // a solid food block smells from its top
+			}
+			if (idx >= 0 && !solid[idx]) {
+				c[idx] += emission;
+			}
+		}
+		int sy = nx, sz = nx * ny;
 		for (int s = 0; s < substeps; s++) {
 			for (int k = 0; k < nz; k++) {
-				for (int i = 0; i < nx; i++) {
-					int idx = k * nx + i;
-					double center = c[idx];
-					// No-flux boundary: a missing neighbour contributes the centre value (zero gradient).
-					double w = i > 0 ? c[idx - 1] : center;
-					double e = i < nx - 1 ? c[idx + 1] : center;
-					double n = k > 0 ? c[idx - nx] : center;
-					double so = k < nz - 1 ? c[idx + nx] : center;
-					next[idx] = center + alpha * (w + e + n + so - 4 * center);
+				for (int j = 0; j < ny; j++) {
+					int row = (k * ny + j) * nx;
+					for (int i = 0; i < nx; i++) {
+						int idx = row + i;
+						if (solid[idx]) {
+							next[idx] = 0;
+							continue;
+						}
+						double center = c[idx];
+						// No-flux: a missing or solid neighbour contributes the centre value (zero gradient).
+						double sum = (i > 0 && !solid[idx - 1] ? c[idx - 1] : center)
+							+ (i < nx - 1 && !solid[idx + 1] ? c[idx + 1] : center)
+							+ (j > 0 && !solid[idx - sy] ? c[idx - sy] : center)
+							+ (j < ny - 1 && !solid[idx + sy] ? c[idx + sy] : center)
+							+ (k > 0 && !solid[idx - sz] ? c[idx - sz] : center)
+							+ (k < nz - 1 && !solid[idx + sz] ? c[idx + sz] : center);
+						next[idx] = center + alpha * (sum - 6 * center);
+					}
 				}
 			}
 			double[] t = c;
@@ -85,21 +132,35 @@ public final class SmellField {
 		}
 	}
 
-	/** Bilinear sample at a world position (cell values live at cell centres; clamped at the edges). */
-	public double sample(double x, double z) {
-		double gx = (x - originX) / cellSize - 0.5;
-		double gz = (z - originZ) / cellSize - 0.5;
-		gx = Math.max(0, Math.min(nx - 1, gx));
-		gz = Math.max(0, Math.min(nz - 1, gz));
-		int i0 = (int) Math.floor(gx);
-		int k0 = (int) Math.floor(gz);
-		int i1 = Math.min(i0 + 1, nx - 1);
-		int k1 = Math.min(k0 + 1, nz - 1);
-		double fx = gx - i0;
-		double fz = gz - k0;
-		double a = c[k0 * nx + i0] * (1 - fx) + c[k0 * nx + i1] * fx;
-		double b = c[k1 * nx + i0] * (1 - fx) + c[k1 * nx + i1] * fx;
-		return a * (1 - fz) + b * fz;
+	/**
+	 * Trilinear sample at a world position (cell values live at block centres; clamped to the box). Solid cells are
+	 * left out and the weights renormalised, so a nose next to a wall reads the air beside it.
+	 */
+	public double sample(double x, double y, double z) {
+		double gx = clamp(x - originX - 0.5, nx - 1);
+		double gy = clamp(y - originY - 0.5, ny - 1);
+		double gz = clamp(z - originZ - 0.5, nz - 1);
+		int i0 = (int) Math.floor(gx), j0 = (int) Math.floor(gy), k0 = (int) Math.floor(gz);
+		double fx = gx - i0, fy = gy - j0, fz = gz - k0;
+		double value = 0, weight = 0;
+		for (int dk = 0; dk <= 1; dk++) {
+			int k = Math.min(k0 + dk, nz - 1);
+			double wz = dk == 0 ? 1 - fz : fz;
+			for (int dj = 0; dj <= 1; dj++) {
+				int j = Math.min(j0 + dj, ny - 1);
+				double wy = dj == 0 ? 1 - fy : fy;
+				for (int di = 0; di <= 1; di++) {
+					int i = Math.min(i0 + di, nx - 1);
+					double w = (di == 0 ? 1 - fx : fx) * wy * wz;
+					int idx = (k * ny + j) * nx + i;
+					if (w > 0 && !solid[idx]) {
+						value += w * c[idx];
+						weight += w;
+					}
+				}
+			}
+		}
+		return weight > 0 ? value / weight : 0;
 	}
 
 	public double total() {
@@ -110,17 +171,25 @@ public final class SmellField {
 		return sum;
 	}
 
-	public double get(int i, int k) {
-		return c[k * nx + i];
+	/** Value of the cell at world block (x, y, z); 0 outside the box. */
+	public double get(int x, int y, int z) {
+		int idx = index(x, y, z);
+		return idx >= 0 ? c[idx] : 0;
 	}
 
-	private int cellX(double x) {
-		int i = (int) Math.floor((x - originX) / cellSize);
-		return i >= 0 && i < nx ? i : -1;
+	private int index(int x, int y, int z) {
+		int i = x - originX, j = y - originY, k = z - originZ;
+		if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) {
+			return -1;
+		}
+		return (k * ny + j) * nx + i;
 	}
 
-	private int cellZ(double z) {
-		int k = (int) Math.floor((z - originZ) / cellSize);
-		return k >= 0 && k < nz ? k : -1;
+	private static double clamp(double v, int max) {
+		return Math.max(0, Math.min(max, v));
+	}
+
+	private static int floor(double v) {
+		return (int) Math.floor(v);
 	}
 }

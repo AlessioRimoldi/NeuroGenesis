@@ -4,7 +4,8 @@ import math
 
 import pytest
 
-from neurogenesis.mc.actions import action, agent, arena
+from neurogenesis.mc.actions import action, agent
+from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 
 pytestmark = pytest.mark.server
 
@@ -24,7 +25,7 @@ def _events(obs, kind):
 
 def _speed(client, keys, ticks=20, **agent_kw):
     """Blocks/tick along +Z after accelerating for `ticks` ticks (yaw 0 faces +Z)."""
-    client.reset(seed=1, arena=arena((32, 64)), agents=[agent("a", pos=(16.5, 64, 2.5), yaw=0, **agent_kw)])
+    client.reset(seed=1, scene=SceneCfg(world=ArenaCfg(size=(32, 64))), agents=[agent("a", pos=(16.5, 64, 2.5), yaw=0, **agent_kw)])
     client.step([action(0, keys)], ticks=ticks)
     z0 = client.step([action(0, keys)], ticks=1).obs[0].pos.z
     r = client.step([action(0, keys)], ticks=ticks)
@@ -49,7 +50,7 @@ def test_no_sprint_when_hungry(client):
 
 
 def test_jump_height(client):
-    client.reset(seed=1, arena=arena(), agents=[agent("a", pos=CENTER)])
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER)])
     client.step(ticks=5)
     y0 = client.step(ticks=1).obs[0].pos.y
     apex = y0
@@ -62,7 +63,7 @@ def test_jump_height(client):
 
 
 def test_mine_grass_by_hand(client):
-    client.reset(seed=1, arena=arena(), agents=[agent("a", pos=CENTER, yaw=0)])
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0)])
     r = client.step([action(0, camera=(0, 90))], ticks=1)  # look straight down
     grass = _id(client.spec.block_vocab, "minecraft:grass_block")
     assert r.obs[0].crosshair.block_id == grass
@@ -77,7 +78,7 @@ def test_mine_grass_by_hand(client):
 
 
 def test_eat_apple(client):
-    client.reset(seed=1, arena=arena(), agents=[agent("a", pos=CENTER, food=10, inventory=[("minecraft:apple", 2, 0)])])
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, food=10, inventory=[("minecraft:apple", 2, 0)])])
     used = None
     for tick in range(1, 60):
         r = client.step([action(0, ["use"])], ticks=1)
@@ -91,7 +92,7 @@ def test_eat_apple(client):
 
 
 def test_craft_planks_with_click_slot(client):
-    client.reset(seed=1, arena=arena(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:oak_log", 1, 0)])])
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:oak_log", 1, 0)])])
     # Player inventory menu: 0 = result, 1-4 = 2x2 grid, 9-35 = main, 36-44 = hotbar.
     r = client.step([action(0, inventory="open", clicks=[(36, 0), (1, 0)])])
     planks = _id(client.spec.item_vocab, "minecraft:oak_planks")
@@ -107,7 +108,7 @@ def test_craft_planks_with_click_slot(client):
 
 
 def test_fall_death_is_terminal(client):
-    r = client.reset(seed=1, arena=arena(), agents=[agent("a", pos=(16.5, 84, 16.5), health=4)], settle_ticks=1)
+    r = client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=(16.5, 84, 16.5), health=4)], settle_ticks=1)
     for _ in range(60):
         r = client.step(ticks=1)
         if _events(r.obs[0], "DEATH"):
@@ -119,7 +120,7 @@ def test_fall_death_is_terminal(client):
 
 def test_respawn_on_death(client):
     client.reset(
-        seed=1, arena=arena(), agents=[agent("a", pos=(16.5, 84, 16.5), health=4, respawn_on_death=True)], settle_ticks=1
+        seed=1, scene=SceneCfg(), agents=[agent("a", pos=(16.5, 84, 16.5), health=4, respawn_on_death=True)], settle_ticks=1
     )
     deaths = 0
     for _ in range(60):
@@ -132,7 +133,7 @@ def test_respawn_on_death(client):
 def test_punch_knocks_back_other_agent(client):
     client.reset(
         seed=1,
-        arena=arena(),
+        scene=SceneCfg(),
         agents=[agent("a", pos=(16.5, 64, 15.0), yaw=0), agent("b", pos=(16.5, 64, 17.0), yaw=180)],
     )
     client.step(ticks=5)
@@ -148,7 +149,7 @@ def test_follow_smell_to_food(client):
     """Bilateral chemotaxis (the 'steering' breakthrough): turn toward the stronger antenna, walk forward."""
     r = client.reset(
         seed=3,
-        arena=arena((24, 24), food_count=1, food_min_dist=8, smell=True),
+        scene=SceneCfg(world=ArenaCfg(size=(24, 24)), food=FoodCfg(count=1, min_dist=8), smell=SmellCfg()),
         agents=[agent("worm", pos=(12.5, 64, 12.5), yaw=0, food=10)],
     )
     for _ in range(600):

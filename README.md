@@ -7,6 +7,13 @@ Agents are **server-side players** on a Fabric server. They are simulated by the
 through human-like keyboard actions. Python steps the world in **lockstep** and receives each agent's state, plus
 custom senses such as a diffusing *smell* field. You can watch everything live with a normal Minecraft client.
 
+<p align="center">
+  <img src="res/videos/watch.gif" width="960" alt="Three nematode agents in a walled arena steer toward food by smell">
+  <br>
+  <sub>Three nematode agents, following Chapter 1 "Steering", collecting food when they are hungry
+  (<code>make watch</code>)</sub>
+</p>
+
 ```
  Python (your RL code)                      Docker: Minecraft 26.3 + Fabric dedicated server
  ┌──────────────────────┐  TCP + protobuf   ┌──────────────────────────────────────────────┐
@@ -14,7 +21,7 @@ custom senses such as a diffusing *smell* field. You can watch everything live w
  │  McClient.reset/step │  Step{ticks,      │  Lockstep: server waits between ticks        │
  │  actions / configs   │   actions[]}      │  AgentPlayer × N (vanilla physics)           │
  │                      │ ◄───────────────  │  ClientEmulator: keys → vanilla handlers     │
- └──────────────────────┘  StepResult{obs}  │  Arena · food · smell · crafting · obs       │
+ └──────────────────────┘  StepResult{obs}  │  Scenes · food · smell · crafting · obs      │
                                             └──────────────────────────────────────────────┘
 ```
 
@@ -66,11 +73,10 @@ make down                     # stop and remove the server container
 | `NG_PACE=20 make up` | Starts with lockstep limited to real time |
 | `/ng status` | Session, episode tick, agents and pace |
 | `/ng pace <ticks/s>` | Limits lockstep speed: 20 = real time, 0 = unlimited |
-| `/tp @s 12 72 12` | Teleports you above the arena (it spans x and z from 0 upwards at y = 64) |
-| `/spectate <agent>` | Looks through an agent's eyes (the view lags 2–4 ticks) |
+| `/ng watch` | Takes you to the current scene (each scene runs in its own level), above the middle of its region |
+| `/ng watch <agent>` | Takes you to an agent and, as a spectator, looks through its eyes (the view lags 2–4 ticks) |
 
-In game, press **T** (or **/**) to open the chat, type the command and press Enter. `/ng` and `/tp` need
-operator rights.
+In game, press **T** (or **/**) to open the chat, type the command and press Enter. `/ng` needs operator rights.
 
 ## Watching the agents
 
@@ -78,10 +84,11 @@ With a purchased Minecraft: Java Edition, set to version **26.3** in the launche
 
 1. `make up`, then join `localhost:25565` (Multiplayer → Add Server). You arrive as a spectator.
 2. Give yourself operator rights (see the commands above).
-3. `make watch`, then `/tp @s 12 72 12` or `/spectate worm0`.
+3. `make watch`, then `/ng watch` or `/ng watch worm0`.
 
 Things to know:
 - Agents exist only while a Python client is connected.
+- Scenes run in their own levels, not in the world you join (a void lobby); `/ng watch` takes you there.
 - Join while a script is stepping (or before it starts), because logging in needs ticks to run.
 - If Python pauses for more than about 30 s, your client may time out.
 
@@ -89,11 +96,12 @@ Things to know:
 
 ```
 NeuroGenesis/
-├── proto/neurogenesis/mc/v1/   protocol: control (requests/responses), action, observation, arena, common
+├── proto/neurogenesis/mc/v1/   protocol: control (requests/responses), action, observation, scene, common
 ├── mod/                        Fabric mod (Gradle, Java 25), runs inside the server
 ├── python/                     Python package `neurogenesis` and its tests
 ├── docker/mc/compose.yaml      the dedicated server (itzg/minecraft-server image)
 ├── scripts/                    watch.py, bench_steps.py, gen_proto.sh
+├── res/videos/                 README media (the make watch recording)
 ├── Makefile                    the commands above
 ├── README.md
 └── TO-DO.md                    milestones and open tasks
@@ -126,18 +134,19 @@ Python: mc.step(actions)
 | `agent/` | **AgentPlayer**: a server-side player, fully simulated on the server, that records events. **AgentManager**: spawn, reset, remove. **AgentConnection**: a connection with no client behind it |
 | `input/` | **AgentInput**: keys held this step plus one-off actions. **ClientEmulator**: copies the real client's behaviour (mining timing, use repeat, menus, recipe book). **Crosshair**: what the agent looks at |
 | `crafting/` | **RecipeIndex**: all recipes with ids and stations. **RecipePolicy**: the `all` / `vanilla` unlock flag. **CraftableTracker**: the cached "craftable now" list |
-| `arena/` | Walled arena building; food placement and respawn |
-| `sense/` | **SmellField**: the diffusing smell. **SmellSense**: the left and right antennas |
+| `scene/` | **SceneManager**: the runtime levels scenes run in (Fantasy), building or generating a scene's base and restoring it. **RegionSnapshot**: copy and restore of the play area. **ArenaBuilder**, **AssetPlacer** (boxes, features, structures, templates, entities), **SpawnFinder** (places to stand), **FoodSpawner**, **SceneRules** |
+| `sense/` | **SmellField**: the smell, diffusing in 3-D through air. **SmellSense**: the left and right antennas |
 | `obs/` | Turns an agent into its observation message |
-| `world/` | World settings for episodes (game rules); the `/ng` command |
-| `mixin/` | Small vanilla patches: the barrier hook, auto-accepting agent teleports, knockback for agents, no "pause when empty" |
+| `world/` | Quiet settings for the lobby world; the `/ng` command |
+| `mixin/` | Small vanilla patches: the barrier hook, auto-accepting agent teleports, knockback for agents, no "pause when empty", block-change reports (snapshots, smell), structure generation per scene |
 
 ### The Python package (`python/src/neurogenesis/mc/`)
 
 | File | Contents |
 |---|---|
 | `client.py` | **McClient**: `reset()`, `step()`, `close()` |
-| `actions.py` | `action()`, `agent()`, `arena()`: build requests without touching protobuf |
+| `actions.py` | `action()`, `agent()`: build actions and agent configs without touching protobuf |
+| `scene.py` | **SceneCfg** and its parts (`ArenaCfg`, `GeneratedCfg`, `RegionCfg`, `RulesCfg`, assets, `FoodCfg`, `SmellCfg`): what an episode runs in |
 | `crafting.py` | **RecipeBook** lookup, menu slot layouts, `craft()` |
 | `rcon.py` | Sends server console commands (used by `watch.py` for `/ng pace`) |
 | `v1/` | Code generated from `proto/` (`make proto`) |
@@ -164,25 +173,56 @@ Python: mc.step(actions)
 - **Crafting** works as it does for a human: open a crafting screen, click a recipe in the recipe book, take the
   result. Which recipes the book contains is set per agent: `recipes="all"` (default) or `"vanilla"`, where
   recipes unlock as ingredients are obtained.
-- **Arena and smell:** each reset builds a seeded walled arena in a void world and places food. The food emits
-  a 2-D smell that diffuses and decays, and walls block it. The smell is sampled at two antennas, enough for
-  bilateral chemotaxis: the steering breakthrough.
+- **Scenes:** each reset says what the episode runs in (`SceneCfg`):
+  - an **arena** (walled floor in an empty level; for debugging, analysis and demos) or a **generated world**
+    from a seed and world preset, in the Overworld, the Nether or the End;
+  - a **region** (the play area; the world border keeps agents in), **rules** (time, weather, mob spawning,
+    difficulty), a default **game mode**;
+  - **assets** placed on every reset: boxes, features (trees, lakes, ...), structures (villages, ruined portals,
+    ...), templates (`.nbt`, e.g. built in game with structure blocks) and entities, at a point or at random spots.
+
+  Every scene runs in its own runtime level (via [Fantasy](https://github.com/NucleoidMC/fantasy)); the server's
+  own world is only a lobby. The first reset of a scene builds or generates it (about 2 s for a 48 × 48 region of
+  new terrain) and takes a snapshot; later resets with the same world and region restore only what changed (tens of
+  ms), so episodes start from exactly the same world.
+- **Smell:** food emits a smell that diffuses in 3-D through the air of the region and decays. Solid blocks stop it:
+  a wall blocks it unless there is a way around (over it or through a gap), and the decay length limits how long that
+  way can be. The smell is sampled at two antennas, enough for bilateral chemotaxis: the steering breakthrough.
 
 ## Python examples
 
 ```python
 from neurogenesis.mc import McClient
-from neurogenesis.mc.actions import action, agent, arena
+from neurogenesis.mc.actions import action, agent
+from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 
 with McClient() as mc:
-    r = mc.reset(seed=3, arena=arena((24, 24), food_count=1, food_min_dist=8, smell=True),
-                 agents=[agent("worm", pos=(12.5, 64, 12.5), food=10)])
+    scene = SceneCfg(world=ArenaCfg(size=(24, 24)), food=FoodCfg(count=1, min_dist=8), smell=SmellCfg())
+    r = mc.reset(seed=3, scene=scene, agents=[agent("worm", pos=(12.5, 64, 12.5), food=10)])
     for _ in range(600):                      # follow the smell gradient to the food
         s = r.obs[0].smell
         turn = -15 if s.left > s.right else 15
         r = mc.step([action(0, ["forward"], camera=(turn, 0))], ticks=2)
         if any(e.type == e.PICKED_UP for e in r.obs[0].events):
             break
+```
+
+A generated world with trees and an incomplete nether portal (positions are relative to the region; `on_surface`
+puts things on the ground):
+
+```python
+from neurogenesis.mc.scene import Feature, GeneratedCfg, RegionCfg, Structure
+
+scene = SceneCfg(
+    world=GeneratedCfg(seed=42, dimension="overworld"),        # or "nether", "end"
+    region=RegionCfg(center=(0, 0), size=(48, 48)),
+    assets=[Feature("minecraft:oak", count=6, min_dist=4),
+            Structure("minecraft:ruined_portal", at=(24, 0, 24))],
+    food=FoodCfg(count=3, respawn=True),
+    smell=SmellCfg(decay_length=8),
+)
+r = mc.reset(seed=1, scene=scene, agents=[agent("worm", food=10)])
+print(r.episode.level, r.episode.base_rebuilt)                  # e.g. neurogenesis:scene_1 True
 ```
 
 Crafting with the recipe book:
@@ -198,8 +238,9 @@ print([book.result_name(book[i]) for i in r.obs[0].craftable])        # e.g. cra
 
 ## Validation
 
-- **Java unit tests** (`make mod`): the smell field (mass conservation, symmetry, analytic decay length,
-  stability).
+- **Java unit tests** (`make mod`): the 3-D smell field (mass conservation, also around solid blocks; symmetry;
+  analytic decay length; stability; a closed wall lets nothing through, a gap lets some through; smell over a cliff
+  falls with the extra path length).
 - **Integration tests** (`make itest`) against a live server, compared with Minecraft Wiki values:
 
 | Check | Result |
@@ -216,14 +257,22 @@ print([book.result_name(book[i]) for i in r.obs[0].craftable])        # e.g. cra
 | Craftable list | Correct and cached; recomputing costs about 0.15 ms per agent when an inventory changes |
 | Vanilla recipe progression | The torch stays locked with coal and a stick until a stone pickaxe is picked up, and is locked again next episode |
 | Pacing | 10 ticks at `/ng pace 20` take about 0.5 s |
+| Scenes: snapshot | Blocks changed during an episode are back after the next reset; assets and their entities are gone when a reset leaves them out |
+| Scenes: generated worlds | Agents spawn on dry ground in the region; the world border stops them; Nether (under the roof) and End work |
+| Scenes: reset time | First reset of a new 48 × 48 overworld region ≈ 2–2.6 s; later resets ≈ 25–35 ms |
+| Scenes: assets | Boxes, a template, an oak tree and a cow appear where placed; random pillars and a ruined portal in terrain |
+| Scenes: level changes | An agent moved arena → generated world → arena still walks at 0.216 blocks/tick |
+| Scenes: smell | Zero inside a closed box, positive once it has a doorway; positive in generated terrain |
+| Scenes: game modes | Scene default creative (instant break), adventure (cannot break), per-agent survival override (18 ticks) |
 
-- **Throughput** (laptop, 1 tick per step, random actions, Docker):
+- **Throughput** (laptop, 1 tick per step, random actions, 48 × 48 arena with food and 3-D smell, Docker;
+  `make bench`, two runs):
 
 | Agents | Steps/s | Agent-ticks/s |
 |---|---|---|
-| 1 | ≈ 460–530 | ≈ 500 |
-| 16 | ≈ 240–300 | ≈ 3,900–4,800 |
-| 64 | ≈ 130 | ≈ 8,200 |
+| 1 | ≈ 1,100–1,900 | ≈ 1,100–1,900 |
+| 16 | ≈ 750–920 | ≈ 12,000–14,700 |
+| 64 | ≈ 290–300 | ≈ 18,700–18,900 |
 
 ## Next steps
 

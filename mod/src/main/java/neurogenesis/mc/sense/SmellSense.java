@@ -20,7 +20,7 @@ public final class SmellSense {
 		return field;
 	}
 
-	/** Returns {left, right}. */
+	/** Returns {left, right}, sampled at eye height. */
 	public double[] sample(Player player) {
 		Vec3 eye = player.getEyePosition();
 		float yawRad = player.getYRot() * Mth.DEG_TO_RAD;
@@ -28,8 +28,8 @@ public final class SmellSense {
 		double fx = -Mth.sin(yawRad), fz = Mth.cos(yawRad);
 		double lx = Mth.cos(yawRad), lz = Mth.sin(yawRad);
 		double cx = eye.x + fx * forward, cz = eye.z + fz * forward;
-		double left = field.sample(cx + lx * lateral, cz + lz * lateral);
-		double right = field.sample(cx - lx * lateral, cz - lz * lateral);
+		double left = field.sample(cx + lx * lateral, eye.y, cz + lz * lateral);
+		double right = field.sample(cx - lx * lateral, eye.y, cz - lz * lateral);
 		return new double[]{left, right};
 	}
 }

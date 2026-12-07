@@ -82,7 +82,7 @@ message Event {
     DEATH = 2;
     CONSUMED = 3;      // item_id eaten/drunk
     PICKED_UP = 4;     // item_id, amount = count
-    BLOCK_BROKEN = 5;  // item_id = block registry id
+    BLOCK_BROKEN = 5;  // item_id = block registry id (vanilla's "mined" statistic: not counted in creative mode)
     CRAFTED = 6;       // item_id, amount = count
     ATTACKED = 7;      // amount = damage dealt, item_id = target entity type
     RECIPE_UNLOCKED = 8; // amount = number of recipes newly unlocked

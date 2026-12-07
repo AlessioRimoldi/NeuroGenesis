@@ -2,8 +2,9 @@
 
 import pytest
 
-from neurogenesis.mc.actions import action, agent, arena
+from neurogenesis.mc.actions import action, agent
 from neurogenesis.mc.crafting import FURNACE_FUEL_SLOT, FURNACE_MENU, RecipeBook, Station, craft, inventory_to_menu_slot
+from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg
 
 pytestmark = pytest.mark.server
 
@@ -53,7 +54,7 @@ def test_recipe_vocab(book):
 
 def test_recipe_book_in_inventory_grid(client, book):
     spec = client.spec
-    client.reset(seed=1, arena=arena(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:oak_log", 3, 0)])])
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:oak_log", 3, 0)])])
     r = client.step([craft(0, book.find("minecraft:oak_planks"), all=True)])
     planks = list(spec.item_vocab).index("minecraft:oak_planks")
     assert _event_total(r.obs[0], "CRAFTED", planks) == 12
@@ -70,7 +71,7 @@ def test_recipe_book_in_inventory_grid(client, book):
 def test_crafting_table_and_tool_durability(client, book):
     spec = client.spec
     inv = [("minecraft:crafting_table", 1, 0), ("minecraft:oak_planks", 3, 1), ("minecraft:stick", 2, 2)]
-    client.reset(seed=1, arena=arena(), agents=[agent("a", pos=CENTER, yaw=0, inventory=inv)], craftable=True)
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0, inventory=inv)], craftable=True)
     r = _place_and_open(client, "minecraft:crafting")
     pickaxe = book.find("minecraft:wooden_pickaxe")
     assert pickaxe.display_id in r.obs[0].craftable
@@ -95,7 +96,7 @@ def test_crafting_table_and_tool_durability(client, book):
 
 def test_craftable_mask(client, book):
     client.reset(
-        seed=1, arena=arena(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:oak_log", 1, 0)])], craftable=True
+        seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:oak_log", 1, 0)])], craftable=True
     )
     r = client.step([action(0)])
     mask = set(r.obs[0].craftable)
@@ -114,7 +115,8 @@ def test_vanilla_recipe_progression(client, book):
     torch = book.find("minecraft:torch")
     inv = [("minecraft:coal", 1, 0), ("minecraft:stick", 1, 1)]
     # A 1x1 arena whose only "food" is a stone pickaxe lying where the agent stands: picked up on the first tick.
-    cfg = dict(seed=1, arena=arena((1, 1), food="minecraft:stone_pickaxe", food_count=1), settle_ticks=0, craftable=True)
+    pickaxe = FoodCfg(id="minecraft:stone_pickaxe", count=1)
+    cfg = dict(seed=1, scene=SceneCfg(world=ArenaCfg(size=(1, 1)), food=pickaxe), settle_ticks=0, craftable=True)
 
     for episode in range(2):  # the second episode must start locked again
         r = client.reset(agents=[agent("a", pos=(0.5, 64, 0.5), recipes="vanilla", inventory=inv)], **cfg)
@@ -136,7 +138,7 @@ def test_vanilla_recipe_progression(client, book):
 def test_furnace_smelting(client, book):
     spec = client.spec
     inv = [("minecraft:furnace", 1, 0), ("minecraft:raw_iron", 1, 1), ("minecraft:coal", 1, 2)]
-    client.reset(seed=1, arena=arena(), agents=[agent("a", pos=CENTER, yaw=0, inventory=inv)])
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0, inventory=inv)])
     r = _place_and_open(client, "minecraft:furnace")
     recipe = book.find("minecraft:iron_ingot_from_smelting_raw_iron")
     coal = inventory_to_menu_slot(_slot(spec, r.obs[0], "minecraft:coal"), FURNACE_MENU)

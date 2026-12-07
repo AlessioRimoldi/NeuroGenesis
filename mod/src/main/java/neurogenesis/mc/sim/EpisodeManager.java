@@ -8,6 +8,7 @@ import java.util.SplittableRandom;
 
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.GameType;
@@ -17,35 +18,44 @@ import org.jspecify.annotations.Nullable;
 import neurogenesis.mc.NeuroGenesisMod;
 import neurogenesis.mc.agent.AgentManager;
 import neurogenesis.mc.agent.AgentPlayer;
-import neurogenesis.mc.arena.ArenaBuilder;
-import neurogenesis.mc.arena.ArenaSpec;
-import neurogenesis.mc.arena.FoodSpawner;
 import neurogenesis.mc.crafting.RecipeIndex;
 import neurogenesis.mc.obs.ObservationBuilder;
 import neurogenesis.mc.proto.v1.AgentAction;
 import neurogenesis.mc.proto.v1.AgentConfig;
+import neurogenesis.mc.proto.v1.Asset;
+import neurogenesis.mc.proto.v1.EpisodeInfo;
 import neurogenesis.mc.proto.v1.ObsConfig;
 import neurogenesis.mc.proto.v1.Reset;
 import neurogenesis.mc.proto.v1.SmellConfig;
 import neurogenesis.mc.proto.v1.Spec;
 import neurogenesis.mc.proto.v1.Step;
 import neurogenesis.mc.proto.v1.StepResult;
+import neurogenesis.mc.scene.AssetPlacer;
+import neurogenesis.mc.scene.FoodSpawner;
+import neurogenesis.mc.scene.Region;
+import neurogenesis.mc.scene.SceneManager;
+import neurogenesis.mc.scene.SceneSpec;
+import neurogenesis.mc.scene.SpawnFinder;
 import neurogenesis.mc.sense.SmellField;
 import neurogenesis.mc.sense.SmellSense;
 import neurogenesis.mc.world.WorldSetup;
 
-/** Owns the episode: arena, agents, food, senses and observations. All calls happen on the server thread. */
+/** Owns the episode: scene, agents, food, senses and observations. All calls happen on the server thread. */
 public final class EpisodeManager implements Simulation {
 	public static final int MAX_AGENTS = 64;
+	/** Highest smell field (cells per column); taller relief keeps the top of the band. */
+	private static final int MAX_SMELL_LAYERS = 128;
 
 	private final MinecraftServer server;
 	private final WorldSetup worldSetup = new WorldSetup();
-	private final ArenaBuilder arenaBuilder = new ArenaBuilder();
+	private final SceneManager scenes;
 	private final AgentManager agents;
 	private final FoodSpawner food = new FoodSpawner();
 
-	private @Nullable ArenaSpec spec;
+	private @Nullable SceneSpec spec;
+	private SceneManager.@Nullable Prepared scene;
 	private @Nullable SmellSense smell;
+	private @Nullable EpisodeInfo pendingInfo;
 	private SplittableRandom rng = new SplittableRandom(0);
 	private @Nullable RecipeIndex recipeIndex;
 	private ObsConfig obsConfig = ObsConfig.getDefaultInstance();
@@ -55,6 +65,7 @@ public final class EpisodeManager implements Simulation {
 
 	public EpisodeManager(MinecraftServer server) {
 		this.server = server;
+		this.scenes = new SceneManager(server);
 		this.agents = new AgentManager(server);
 	}
 
@@ -70,6 +81,11 @@ public final class EpisodeManager implements Simulation {
 		return episodeTick;
 	}
 
+	/** The level and region of the current episode, or null before the first reset. */
+	public SceneManager.@Nullable Prepared scene() {
+		return scene;
+	}
+
 	public RecipeIndex recipes() {
 		if (recipeIndex == null) {
 			recipeIndex = RecipeIndex.build(server);
@@ -82,6 +98,16 @@ public final class EpisodeManager implements Simulation {
 		recipeIndex = null;
 		for (AgentPlayer agent : agents.agents()) {
 			agent.craftable().invalidate();
+		}
+	}
+
+	/** Every block change in any level (server thread, see LevelChunkMixin). */
+	public void onBlockChanged(ServerLevel level, BlockPos pos) {
+		scenes.onBlockChanged(level, pos);
+		SceneManager.Prepared s = scene;
+		SmellSense sense = smell;
+		if (sense != null && s != null && s.level() == level) {
+			sense.field().setSolid(pos.getX(), pos.getY(), pos.getZ(), blocksSmell(level, pos));
 		}
 	}
 
@@ -105,34 +131,61 @@ public final class EpisodeManager implements Simulation {
 
 	@Override
 	public void reset(Reset reset) {
+		// Validate everything first, so a bad request leaves the world as it was.
 		if (reset.getAgentsCount() > MAX_AGENTS) {
 			throw new IllegalArgumentException("at most " + MAX_AGENTS + " agents are supported");
 		}
-		ServerLevel level = server.overworld();
+		List<AgentConfig> configs = reset.getAgentsList();
+		AgentManager.validate(configs);
+		SceneSpec newSpec = SceneSpec.from(reset.getScene(), server);
+
 		worldSetup.ensure(server);
-		ArenaSpec newSpec = ArenaSpec.from(reset.getArena());
+		ready = false;
 		rng = new SplittableRandom(reset.getSeed());
+		SceneManager.Prepared prepared = scenes.prepare(newSpec);
+		ServerLevel level = prepared.level();
+		Region region = prepared.region();
 		level.getRandom().setSeed(reset.getSeed());
 
-		arenaBuilder.build(level, newSpec);
-		spec = newSpec;
+		List<Vec3> explicitSpawns = new ArrayList<>();
+		for (AgentConfig config : configs) {
+			if (config.hasSpawnPos()) {
+				explicitSpawns.add(placement(level, region, config.getSpawnPos().getX(), config.getSpawnPos().getY(),
+					config.getSpawnPos().getZ(), config.getOnSurface()));
+			}
+		}
+		int[] assetCounts = placeAssets(level, newSpec, explicitSpawns);
 
-		List<AgentConfig> configs = reset.getAgentsList();
 		List<Vec3> spawns = new ArrayList<>();
 		List<Float> yaws = new ArrayList<>();
+		int explicit = 0;
 		for (AgentConfig config : configs) {
-			spawns.add(config.hasSpawnPos()
-				? new Vec3(config.getSpawnPos().getX(), config.getSpawnPos().getY(), config.getSpawnPos().getZ())
-				: freeSpot(spawns));
+			spawns.add(config.hasSpawnPos() ? explicitSpawns.get(explicit++) : randomSpawn(level, region, spawns, explicitSpawns));
 			yaws.add(config.hasSpawnYaw() ? config.getSpawnYaw() : (float) (rng.nextDouble() * 360.0 - 180.0));
 		}
-		agents.reset(level, configs, spawns, yaws);
+		agents.reset(level, configs, spawns, yaws, newSpec.gameMode());
 		food.reset(level, newSpec, rng, spawns);
-		smell = buildSmell(newSpec);
+		spec = newSpec;
+		scene = prepared;
+		smell = buildSmell(level, newSpec);
 
 		obsConfig = reset.getObs();
 		episodeTick = 0;
 		maxEpisodeTicks = reset.getMaxEpisodeTicks();
+		pendingInfo = EpisodeInfo.newBuilder()
+			.setLevel(level.dimension().identifier().toString())
+			.setDimension(prepared.dimension())
+			.setRegionMinX(region.minX())
+			.setRegionMinZ(region.minZ())
+			.setRegionSizeX(region.sizeX())
+			.setRegionSizeZ(region.sizeZ())
+			.setMinY(level.getMinY())
+			.setMaxY(level.getMaxY() + 1)
+			.setTerrainSeed(prepared.terrainSeed())
+			.setBaseRebuilt(prepared.rebuilt())
+			.setAssetsPlaced(assetCounts[0])
+			.setAssetsFailed(assetCounts[1])
+			.build();
 		ready = true;
 	}
 
@@ -160,15 +213,16 @@ public final class EpisodeManager implements Simulation {
 
 	@Override
 	public void afterTick() {
-		if (!ready) {
+		if (!ready || scene == null) {
 			return;
 		}
 		episodeTick++;
-		ServerLevel level = server.overworld();
+		ServerLevel level = scene.level();
 		for (AgentPlayer agent : agents.agents()) {
 			if (agent.consumeDeath()) {
 				if (agent.respawnOnDeath()) {
-					agents.respawn(agent, freeSpot(List.of()), (float) (rng.nextDouble() * 360.0 - 180.0));
+					agents.respawn(agent, randomSpawn(level, scene.region(), List.of(), List.of()),
+						(float) (rng.nextDouble() * 360.0 - 180.0));
 				} else {
 					agent.markTerminated();
 					agent.gameMode.changeGameModeForPlayer(GameType.SPECTATOR);
@@ -189,6 +243,10 @@ public final class EpisodeManager implements Simulation {
 		for (AgentPlayer agent : agents.agents()) {
 			result.addObs(ObservationBuilder.build(agent, smell, index, truncated));
 		}
+		if (pendingInfo != null) {
+			result.setEpisode(pendingInfo);
+			pendingInfo = null;
+		}
 		return result;
 	}
 
@@ -199,16 +257,94 @@ public final class EpisodeManager implements Simulation {
 		episodeTick = 0;
 	}
 
-	private @Nullable SmellSense buildSmell(ArenaSpec s) {
+	/** Scene-relative x/z and absolute y (or the ground height) to a world position. */
+	private static Vec3 placement(ServerLevel level, Region region, double relX, double y, double relZ, boolean onSurface) {
+		Vec3 p = region.toWorld(relX, y, relZ);
+		if (onSurface) {
+			p = new Vec3(p.x, SpawnFinder.surfaceY(level, (int) Math.floor(p.x), (int) Math.floor(p.z)), p.z);
+		}
+		return p;
+	}
+
+	/** A random standable spot at least 1.5 blocks from the other spawns; the region centre if there is none. */
+	private Vec3 randomSpawn(ServerLevel level, Region region, List<Vec3> others, List<Vec3> more) {
+		List<Vec3> avoid = new ArrayList<>(others);
+		avoid.addAll(more);
+		Vec3 p = SpawnFinder.randomSpot(level, region, rng, avoid, 1.5, 500);
+		if (p == null) {
+			p = SpawnFinder.randomSpot(level, region, rng, List.of(), 0, 2000);
+		}
+		if (p == null) {
+			int cx = (int) Math.floor(region.centerX()), cz = (int) Math.floor(region.centerZ());
+			p = new Vec3(cx + 0.5, SpawnFinder.surfaceY(level, cx, cz), cz + 0.5);
+		}
+		return p;
+	}
+
+	/** Places the scene's assets; returns {placed, failed}. */
+	private int[] placeAssets(ServerLevel level, SceneSpec s, List<Vec3> spawns) {
+		int placed = 0, failed = 0;
+		List<Vec3> taken = new ArrayList<>(spawns);
+		for (Asset asset : s.assets()) {
+			var where = asset.getPlacement();
+			if (where.hasAt()) {
+				Vec3 p = placement(level, s.region(), where.getAt().getX(), where.getAt().getY(), where.getAt().getZ(), where.getOnSurface());
+				if (AssetPlacer.place(level, asset, BlockPos.containing(p), rng.nextLong())) {
+					placed++;
+				} else {
+					failed++;
+				}
+				continue;
+			}
+			int count = where.getCount() > 0 ? (int) where.getCount() : 1;
+			for (int i = 0; i < count; i++) {
+				Vec3 p = SpawnFinder.randomSpot(level, s.region(), rng, taken, where.getMinDist(), 500);
+				if (p != null && AssetPlacer.place(level, asset, BlockPos.containing(p), rng.nextLong())) {
+					taken.add(p);
+					placed++;
+				} else {
+					failed++;
+				}
+			}
+		}
+		return new int[]{placed, failed};
+	}
+
+	private @Nullable SmellSense buildSmell(ServerLevel level, SceneSpec s) {
 		SmellConfig c = s.smell();
 		if (!c.getEnabled()) {
 			return null;
 		}
-		SmellField field = new SmellField(ArenaSpec.ORIGIN.getX(), ArenaSpec.ORIGIN.getZ(), s.sizeX(), s.sizeZ(),
-			c.getCellSize() > 0 ? c.getCellSize() : 1.0,
-			c.getDiffusion() > 0 ? c.getDiffusion() : 0.2,
-			c.getDecay() > 0 ? c.getDecay() : 0.01,
-			c.getEmission() > 0 ? c.getEmission() : 1.0);
+		Region r = s.region();
+		int lowest = Integer.MAX_VALUE, highest = Integer.MIN_VALUE;
+		for (int x = r.minX(); x < r.maxX(); x++) {
+			for (int z = r.minZ(); z < r.maxZ(); z++) {
+				int y = SpawnFinder.surfaceY(level, x, z);
+				lowest = Math.min(lowest, y);
+				highest = Math.max(highest, y);
+			}
+		}
+		int band = c.getBandHeight() > 0 ? (int) c.getBandHeight() : 4;
+		int originY = lowest;
+		int layers = highest - lowest + band;
+		if (layers > MAX_SMELL_LAYERS) {
+			originY = highest + band - MAX_SMELL_LAYERS;
+			layers = MAX_SMELL_LAYERS;
+		}
+		double diffusion = c.getDiffusion() > 0 ? c.getDiffusion() : 0.2;
+		double decay = c.getDecayLength() > 0
+			? diffusion / ((double) c.getDecayLength() * c.getDecayLength())
+			: c.getDecay() > 0 ? c.getDecay() : 0.01;
+		SmellField field = new SmellField(r.minX(), originY, r.minZ(), r.sizeX(), layers, r.sizeZ(),
+			diffusion, Math.min(decay, 0.99), c.getEmission() > 0 ? c.getEmission() : 1.0);
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (int x = r.minX(); x < r.maxX(); x++) {
+			for (int z = r.minZ(); z < r.maxZ(); z++) {
+				for (int y = originY; y < originY + layers; y++) {
+					field.setSolid(x, y, z, blocksSmell(level, pos.set(x, y, z)));
+				}
+			}
+		}
 		int prewarm = c.getPrewarmTicks() > 0 ? (int) c.getPrewarmTicks() : 400;
 		List<Vec3> sources = food.sources();
 		for (int i = 0; i < prewarm; i++) {
@@ -219,17 +355,8 @@ public final class EpisodeManager implements Simulation {
 			c.getAntennaForward() > 0 ? c.getAntennaForward() : 0.3);
 	}
 
-	/** A random free floor cell centre, at least 1.5 blocks from {@code others}. */
-	private Vec3 freeSpot(List<Vec3> others) {
-		ArenaSpec s = spec;
-		for (int attempt = 0; attempt < 500; attempt++) {
-			double x = ArenaSpec.ORIGIN.getX() + rng.nextInt(s.sizeX()) + 0.5;
-			double z = ArenaSpec.ORIGIN.getZ() + rng.nextInt(s.sizeZ()) + 0.5;
-			Vec3 p = new Vec3(x, ArenaSpec.ORIGIN.getY(), z);
-			if (others.stream().noneMatch(o -> o.distanceToSqr(p) < 2.25)) {
-				return p;
-			}
-		}
-		return new Vec3(ArenaSpec.ORIGIN.getX() + s.sizeX() / 2.0, ArenaSpec.ORIGIN.getY(), ArenaSpec.ORIGIN.getZ() + s.sizeZ() / 2.0);
+	/** Smell passes through anything that is not a full solid block (air, plants, slabs' open half, fences, ...). */
+	private static boolean blocksSmell(ServerLevel level, BlockPos pos) {
+		return level.getBlockState(pos).isCollisionShapeFullBlock(level, pos);
 	}
 }

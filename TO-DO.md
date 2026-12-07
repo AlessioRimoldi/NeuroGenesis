@@ -27,6 +27,20 @@ Milestones of NeuroGenesis. Done items are ticked; the current one is marked **(
 - [x] `/ng status` and `/ng pace` (also `NG_PACE`)
 - [x] `scripts/watch.py` / `make watch`
 
+### M1.6: Scenes (world-agnostic episodes) ✅
+- [x] `SceneConfig` replaces `ArenaConfig` (protocol 3): arena or seeded generated world, region, rules, default game
+      mode, assets, food, smell; `EpisodeInfo` in the reset result
+- [x] Every scene runs in its own runtime level (NucleoidMC Fantasy); the server's own world is only a lobby
+- [x] Generated worlds from a seed and world preset, in the Overworld, the Nether or the End (no dragon); structures
+      per scene
+- [x] Snapshot of the scene base (blocks, block entities, entities); resets restore only the changed chunk sections
+- [x] Region with world border; terrain-aware spawns and food (`SpawnFinder`, Nether roof aware)
+- [x] Assets: boxes, features (trees, ...), structures (villages, ruined portals, ...), templates (.nbt), entities;
+      at a point or at random spots
+- [x] Smell as 3-D diffusion through air: solid blocks block it, gaps and low obstacles let it around
+- [x] Per-scene world rules (time, daylight cycle, weather, mob spawning, difficulty) and default game mode
+- [x] `/ng watch [agent]`; Python `scene.py` config dataclasses; scene integration tests
+
 ### M3a: Steering, the first learned breakthrough **(next)**
 - [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` wrappers around `McClient`
 - [ ] Observation and action spaces: smell (left/right), hunger, optionally body state; forward and turning
@@ -58,7 +72,7 @@ Milestones of NeuroGenesis. Done items are ticked; the current one is marked **(
 | # | Breakthrough | In the book | Needs |
 |---|---|---|---|
 | 1 | Steering | Bilaterians: valence, approach and avoid, internal state (hunger) | Smell, hunger (done); M3a |
-| 2 | Reinforcing | Early vertebrates: trial-and-error learning, curiosity | Vision (M2), richer arenas, TD-learning agents |
+| 2 | Reinforcing | Early vertebrates: trial-and-error learning, curiosity | Vision (M2), generated scenes (done), TD-learning agents |
 | 3 | Simulating | Early mammals: world models, planning, imagination | Vision, model-based RL (e.g. world models) |
 | 4 | Mentalizing | Primates: theory of mind, imitation, teaching | Many agents, social tasks |
 | 5 | Speaking | Humans: language, shared knowledge | A language channel between agents (e.g. chat) |
@@ -72,3 +86,10 @@ Milestones of NeuroGenesis. Done items are ticked; the current one is marked **(
 - [ ] Spears (piercing attacks) and custom attack ranges in the client emulator
 - [ ] `/ng smell show` (particles) to visualise the smell field
 - [ ] Recipe-book support for stonecutter, smithing table and campfire (raw clicks work today)
+- [ ] Persist scene snapshots to disk (today they are rebuilt after a server restart; same terrain, small decoration
+      differences)
+- [ ] Find a dry-land region centre automatically for generated scenes (today: `RegionCfg(center=...)`, default 0, 0)
+- [ ] Faster world generation for first resets (e.g. C2ME), and pregenerating scenes ahead of time
+- [ ] Smell: solve the steady state directly instead of prewarming; sources other than food (animals, agents)
+- [ ] Structure lookups (`/locate`, explorer maps) in runtime levels use the server seed, not the scene's
+- [ ] Larger regions than 256 x 256 (chunk streaming instead of keeping the whole region loaded)

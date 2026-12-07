@@ -1,8 +1,9 @@
 """Watch agents in real time with a Minecraft: Java Edition 26.3 client.
 
 Runs smell-following "worms" (the steering breakthrough) in a food arena, paced to real time with `/ng pace`
-(set over RCON, restored on exit). Join the server at localhost:25565 *before* or *while* this runs, then e.g.
-`/tp @s 12 72 12` or `/spectate worm0` (you need op: `docker exec neurogenesis-mc rcon-cli op <name>`).
+(set over RCON, restored on exit). Join the server at localhost:25565 *before* or *while* this runs, then
+`/ng watch` (the scene runs in its own level) or `/ng watch worm0` (you need op: `docker exec neurogenesis-mc rcon-cli
+op <name>`).
 
     python scripts/watch.py --agents 3 --tps 20
 """
@@ -13,7 +14,8 @@ import argparse
 import time
 
 from neurogenesis.mc import McClient
-from neurogenesis.mc.actions import action, agent, arena
+from neurogenesis.mc.actions import action, agent
+from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 from neurogenesis.mc.rcon import Rcon
 
 
@@ -43,10 +45,11 @@ def main() -> None:
     collected = [0] * args.agents
     try:
         with McClient(args.host, args.port) as mc:
-            r = mc.reset(seed=args.seed, agents=agents,
-                         arena=arena((args.size, args.size), food_count=args.food, food_respawn=True,
-                                     food_respawn_delay=40, smell=True))
-            print(f"{args.agents} worm(s) running at {args.tps:g} ticks/s - Ctrl+C to stop")
+            scene = SceneCfg(world=ArenaCfg(size=(args.size, args.size)),
+                             food=FoodCfg(count=args.food, respawn=True, respawn_delay=40), smell=SmellCfg())
+            r = mc.reset(seed=args.seed, agents=agents, scene=scene)
+            print(f"{args.agents} worm(s) running at {args.tps:g} ticks/s in {r.episode.level} - Ctrl+C to stop")
+            print("In game: /ng watch, or /ng watch worm0")
             last_print = time.monotonic()
             while True:
                 acts = []

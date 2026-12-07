@@ -3,7 +3,7 @@
 	"id": "neurogenesis",
 	"version": "${version}",
 	"name": "NeuroGenesis",
-	"description": "Lockstep RL control of server-side agents: MineRL-style actions, custom senses, seeded arenas.",
+	"description": "Lockstep RL control of server-side agents: MineRL-style actions, custom senses, scenes (arenas and seeded generated worlds).",
 	"authors": ["NeuroGenesis contributors"],
 	"environment": "*",
 	"entrypoints": {

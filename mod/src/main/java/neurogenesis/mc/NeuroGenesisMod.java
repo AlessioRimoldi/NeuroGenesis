@@ -3,7 +3,9 @@ package neurogenesis.mc;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,7 +18,7 @@ import neurogenesis.mc.world.NgCommand;
 /** Common entrypoint: runs on the dedicated server and (in M2) inside a client's integrated server. */
 public class NeuroGenesisMod implements ModInitializer {
 	public static final String MOD_ID = "neurogenesis";
-	public static final int PROTOCOL_VERSION = 2;
+	public static final int PROTOCOL_VERSION = 3;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	private static volatile @Nullable Lockstep lockstep;
@@ -57,6 +59,14 @@ public class NeuroGenesisMod implements ModInitializer {
 				server.execute(em::invalidateRecipes);
 			}
 		});
+	}
+
+	/** Every block change in a loaded chunk of any level (LevelChunkMixin). */
+	public static void onBlockChanged(ServerLevel level, BlockPos pos) {
+		EpisodeManager em = episodes;
+		if (em != null && level.getServer().isSameThread()) {
+			em.onBlockChanged(level, pos);
+		}
 	}
 
 	/** The episode manager for this server, or null if control is disabled or not started yet. */

@@ -26,3 +26,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------------------------------------------------
+
+NeuroGenesis bundles the following library, unmodified, as a separate jar (META-INF/jars/fantasy-*.jar) that can be
+replaced with another build of it.
+
+Fantasy (https://github.com/NucleoidMC/fantasy), by NucleoidMC
+Used for the runtime levels (dimensions) that scenes run in.
+Licensed under the GNU Lesser General Public License v3.0; the licence text is the LICENSE file inside the bundled
+jar, and at https://www.gnu.org/licenses/lgpl-3.0.txt. Source: https://github.com/NucleoidMC/fantasy

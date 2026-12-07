@@ -3,8 +3,8 @@ syntax = "proto3";
 package neurogenesis.mc.v1;
 
 import "neurogenesis/mc/v1/action.proto";
-import "neurogenesis/mc/v1/arena.proto";
 import "neurogenesis/mc/v1/observation.proto";
+import "neurogenesis/mc/v1/scene.proto";
 
 option java_package = "neurogenesis.mc.proto.v1";
 option java_multiple_files = true;
@@ -71,8 +71,9 @@ message RecipeInfo {
 }
 
 message Reset {
-  uint64 seed = 1;
-  ArenaConfig arena = 2;
+  reserved 2;                    // was ArenaConfig arena (protocol 2)
+  uint64 seed = 1;               // episode randomness: spawns, food, random assets (not terrain; see GeneratedScene.seed)
+  SceneConfig scene = 7;         // default: an arena with default settings
   repeated AgentConfig agents = 3;
   uint32 settle_ticks = 4;       // ticks simulated after setup before the first observation (default 5)
   uint32 max_episode_ticks = 5;  // 0 = unlimited
@@ -94,6 +95,23 @@ message StepResult {
   uint32 episode_tick = 2;
   repeated AgentObs obs = 3;
   uint64 server_step_us = 4;     // wall time spent on the server for this request
+  EpisodeInfo episode = 5;       // only in the result of a Reset
+}
+
+// Where the episode runs; see SceneConfig for the coordinate conventions.
+message EpisodeInfo {
+  string level = 1;              // the scene's level, e.g. "neurogenesis:scene_1" (usable in /execute in <level>)
+  Dimension dimension = 2;
+  int32 region_min_x = 3;        // region: [min_x, min_x + size_x) x [min_z, min_z + size_z), world coordinates
+  int32 region_min_z = 4;
+  int32 region_size_x = 5;
+  int32 region_size_z = 6;
+  int32 min_y = 7;               // build limits of the level: [min_y, max_y)
+  int32 max_y = 8;
+  uint64 terrain_seed = 9;       // GeneratedScene.seed (0 for arenas)
+  bool base_rebuilt = 10;        // the base was generated or built in this reset (slow), not restored from a snapshot
+  uint32 assets_placed = 11;     // assets placed successfully (a feature or structure can fail to fit)
+  uint32 assets_failed = 12;
 }
 
 message Close {}

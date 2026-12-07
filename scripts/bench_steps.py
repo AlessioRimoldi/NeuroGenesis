@@ -5,7 +5,8 @@ import random
 import time
 
 from neurogenesis.mc import McClient
-from neurogenesis.mc.actions import KEYS, action, agent, arena
+from neurogenesis.mc.actions import KEYS, action, agent
+from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 
 
 def main() -> None:
@@ -21,7 +22,7 @@ def main() -> None:
     with McClient(args.host, args.port) as c:
         print(f"{'agents':>6} {'steps/s':>9} {'agent-ticks/s':>14} {'server ms/step':>15}")
         for n in args.agents:
-            c.reset(seed=0, arena=arena((48, 48), food_count=8, smell=True),
+            c.reset(seed=0, scene=SceneCfg(world=ArenaCfg(size=(48, 48)), food=FoodCfg(count=8), smell=SmellCfg()),
                     agents=[agent(f"bench{i}", inventory=[("minecraft:oak_log", 8), ("minecraft:cobblestone", 16)])
                             for i in range(n)],
                     craftable=args.craftable)

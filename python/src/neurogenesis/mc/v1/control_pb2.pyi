@@ -1,6 +1,6 @@
 from neurogenesis.mc.v1 import action_pb2 as _action_pb2
-from neurogenesis.mc.v1 import arena_pb2 as _arena_pb2
 from neurogenesis.mc.v1 import observation_pb2 as _observation_pb2
+from neurogenesis.mc.v1 import scene_pb2 as _scene_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -103,20 +103,20 @@ class RecipeInfo(_message.Message):
     def __init__(self, display_id: _Optional[int] = ..., recipe_id: _Optional[str] = ..., result_item: _Optional[int] = ..., result_count: _Optional[int] = ..., station: _Optional[_Union[RecipeInfo.Station, str]] = ..., width: _Optional[int] = ..., height: _Optional[int] = ...) -> None: ...
 
 class Reset(_message.Message):
-    __slots__ = ("seed", "arena", "agents", "settle_ticks", "max_episode_ticks", "obs")
+    __slots__ = ("seed", "scene", "agents", "settle_ticks", "max_episode_ticks", "obs")
     SEED_FIELD_NUMBER: _ClassVar[int]
-    ARENA_FIELD_NUMBER: _ClassVar[int]
+    SCENE_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     SETTLE_TICKS_FIELD_NUMBER: _ClassVar[int]
     MAX_EPISODE_TICKS_FIELD_NUMBER: _ClassVar[int]
     OBS_FIELD_NUMBER: _ClassVar[int]
     seed: int
-    arena: _arena_pb2.ArenaConfig
-    agents: _containers.RepeatedCompositeFieldContainer[_arena_pb2.AgentConfig]
+    scene: _scene_pb2.SceneConfig
+    agents: _containers.RepeatedCompositeFieldContainer[_scene_pb2.AgentConfig]
     settle_ticks: int
     max_episode_ticks: int
     obs: ObsConfig
-    def __init__(self, seed: _Optional[int] = ..., arena: _Optional[_Union[_arena_pb2.ArenaConfig, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_arena_pb2.AgentConfig, _Mapping]]] = ..., settle_ticks: _Optional[int] = ..., max_episode_ticks: _Optional[int] = ..., obs: _Optional[_Union[ObsConfig, _Mapping]] = ...) -> None: ...
+    def __init__(self, seed: _Optional[int] = ..., scene: _Optional[_Union[_scene_pb2.SceneConfig, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_scene_pb2.AgentConfig, _Mapping]]] = ..., settle_ticks: _Optional[int] = ..., max_episode_ticks: _Optional[int] = ..., obs: _Optional[_Union[ObsConfig, _Mapping]] = ...) -> None: ...
 
 class ObsConfig(_message.Message):
     __slots__ = ("craftable",)
@@ -133,16 +133,46 @@ class Step(_message.Message):
     def __init__(self, ticks: _Optional[int] = ..., actions: _Optional[_Iterable[_Union[_action_pb2.AgentAction, _Mapping]]] = ...) -> None: ...
 
 class StepResult(_message.Message):
-    __slots__ = ("tick", "episode_tick", "obs", "server_step_us")
+    __slots__ = ("tick", "episode_tick", "obs", "server_step_us", "episode")
     TICK_FIELD_NUMBER: _ClassVar[int]
     EPISODE_TICK_FIELD_NUMBER: _ClassVar[int]
     OBS_FIELD_NUMBER: _ClassVar[int]
     SERVER_STEP_US_FIELD_NUMBER: _ClassVar[int]
+    EPISODE_FIELD_NUMBER: _ClassVar[int]
     tick: int
     episode_tick: int
     obs: _containers.RepeatedCompositeFieldContainer[_observation_pb2.AgentObs]
     server_step_us: int
-    def __init__(self, tick: _Optional[int] = ..., episode_tick: _Optional[int] = ..., obs: _Optional[_Iterable[_Union[_observation_pb2.AgentObs, _Mapping]]] = ..., server_step_us: _Optional[int] = ...) -> None: ...
+    episode: EpisodeInfo
+    def __init__(self, tick: _Optional[int] = ..., episode_tick: _Optional[int] = ..., obs: _Optional[_Iterable[_Union[_observation_pb2.AgentObs, _Mapping]]] = ..., server_step_us: _Optional[int] = ..., episode: _Optional[_Union[EpisodeInfo, _Mapping]] = ...) -> None: ...
+
+class EpisodeInfo(_message.Message):
+    __slots__ = ("level", "dimension", "region_min_x", "region_min_z", "region_size_x", "region_size_z", "min_y", "max_y", "terrain_seed", "base_rebuilt", "assets_placed", "assets_failed")
+    LEVEL_FIELD_NUMBER: _ClassVar[int]
+    DIMENSION_FIELD_NUMBER: _ClassVar[int]
+    REGION_MIN_X_FIELD_NUMBER: _ClassVar[int]
+    REGION_MIN_Z_FIELD_NUMBER: _ClassVar[int]
+    REGION_SIZE_X_FIELD_NUMBER: _ClassVar[int]
+    REGION_SIZE_Z_FIELD_NUMBER: _ClassVar[int]
+    MIN_Y_FIELD_NUMBER: _ClassVar[int]
+    MAX_Y_FIELD_NUMBER: _ClassVar[int]
+    TERRAIN_SEED_FIELD_NUMBER: _ClassVar[int]
+    BASE_REBUILT_FIELD_NUMBER: _ClassVar[int]
+    ASSETS_PLACED_FIELD_NUMBER: _ClassVar[int]
+    ASSETS_FAILED_FIELD_NUMBER: _ClassVar[int]
+    level: str
+    dimension: _scene_pb2.Dimension
+    region_min_x: int
+    region_min_z: int
+    region_size_x: int
+    region_size_z: int
+    min_y: int
+    max_y: int
+    terrain_seed: int
+    base_rebuilt: bool
+    assets_placed: int
+    assets_failed: int
+    def __init__(self, level: _Optional[str] = ..., dimension: _Optional[_Union[_scene_pb2.Dimension, str]] = ..., region_min_x: _Optional[int] = ..., region_min_z: _Optional[int] = ..., region_size_x: _Optional[int] = ..., region_size_z: _Optional[int] = ..., min_y: _Optional[int] = ..., max_y: _Optional[int] = ..., terrain_seed: _Optional[int] = ..., base_rebuilt: _Optional[bool] = ..., assets_placed: _Optional[int] = ..., assets_failed: _Optional[int] = ...) -> None: ...
 
 class Close(_message.Message):
     __slots__ = ()

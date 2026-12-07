@@ -7,9 +7,10 @@ import time
 from collections.abc import Iterable
 
 from neurogenesis.mc.framing import read_frame, write_frame
-from neurogenesis.mc.v1 import action_pb2, arena_pb2, control_pb2
+from neurogenesis.mc.scene import SceneCfg
+from neurogenesis.mc.v1 import action_pb2, control_pb2, scene_pb2
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 DEFAULT_PORT = 25570
 
 
@@ -41,6 +42,12 @@ class McClient:
         self.spec: control_pb2.Spec = self._call(
             control_pb2.Request(hello=control_pb2.Hello(protocol_version=PROTOCOL_VERSION, client_name=client_name))
         ).spec
+        if self.spec.protocol_version != PROTOCOL_VERSION:
+            self.close()
+            raise McError(control_pb2.Error.PROTOCOL_MISMATCH,
+                          f"server speaks protocol {self.spec.protocol_version}, client {PROTOCOL_VERSION}")
+        #: Where the current episode runs (level, region, ...), from the last reset.
+        self.episode: control_pb2.EpisodeInfo | None = None
 
     # ------------------------------------------------------------------ requests
 
@@ -48,13 +55,18 @@ class McClient:
         self,
         *,
         seed: int = 0,
-        arena: arena_pb2.ArenaConfig | None = None,
-        agents: Iterable[arena_pb2.AgentConfig] = (),
+        scene: SceneCfg | scene_pb2.SceneConfig | None = None,
+        agents: Iterable[scene_pb2.AgentConfig] = (),
         settle_ticks: int = 5,
         max_episode_ticks: int = 0,
         craftable: bool = False,
     ) -> control_pb2.StepResult:
-        """Starts an episode. ``craftable=True`` fills ``AgentObs.craftable`` (recipe-book highlights)."""
+        """Starts an episode in ``scene`` (default: a default arena).
+
+        ``seed`` drives the episode's randomness (spawns, food, random assets); terrain comes from the scene's own
+        seed. The result's ``episode`` (also kept as :attr:`episode`) says where the episode runs.
+        ``craftable=True`` fills ``AgentObs.craftable`` (recipe-book highlights).
+        """
         reset = control_pb2.Reset(
             seed=seed,
             agents=list(agents),
@@ -62,9 +74,11 @@ class McClient:
             max_episode_ticks=max_episode_ticks,
             obs=control_pb2.ObsConfig(craftable=craftable),
         )
-        if arena is not None:
-            reset.arena.CopyFrom(arena)
-        return self._call(control_pb2.Request(reset=reset)).step_result
+        if scene is not None:
+            reset.scene.CopyFrom(scene.to_proto() if isinstance(scene, SceneCfg) else scene)
+        result = self._call(control_pb2.Request(reset=reset)).step_result
+        self.episode = result.episode
+        return result
 
     def step(
         self, actions: Iterable[action_pb2.AgentAction] = (), *, ticks: int = 1
