@@ -2,7 +2,8 @@
 
 import pytest
 
-from neurogenesis.mc.actions import action, agent
+from neurogenesis.mc.actions import action
+from neurogenesis.mc.agent import agent
 from neurogenesis.mc.crafting import FURNACE_FUEL_SLOT, FURNACE_MENU, RecipeBook, Station, craft, inventory_to_menu_slot
 from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg
 
