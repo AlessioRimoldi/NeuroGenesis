@@ -42,6 +42,14 @@ Milestones of NeuroGenesis. Done items are ticked; the current one is marked **(
 - [x] `/ng watch [agent]`; Python `scene.py` config dataclasses; scene integration tests
 
 ### M3a: Steering, the first learned breakthrough **(next)**
+- [ ] `envs/state.py` `Frame` (the data buffer every manager term reads; finish it before the managers)
+  - [x] Finish `fill()`; raise errors instead of `assert` (asserts vanish under `python -O`); check `obs[i].agent_id == i`
+  - [x] One field table (name → shape, dtype) drives both `zeros()` and `fill()`, so they cannot drift apart
+  - [x] Unit tests: fill from a fake `StepResult`; every `AgentObs` field is in the table or listed as ignored
+  - [x] `crosshair_entity` → the entity *type* (the entity id is a runtime number, useless to a policy)
+  - [ ] `alive` / `terminated` / `truncated` are server facts, inputs to termination terms (e.g. rename to `died`)
+  - [ ] Keep the previous step's Frame and swap the two each step, so "change since last step" terms stay plain functions
+  - [ ] New Frame on every reset (the agent count can change)
 - [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` wrappers around `McClient`
 - [ ] Observation and action spaces: smell (left/right), hunger, optionally body state; forward and turning
 - [ ] Task module "worm": food-collection reward, hunger, episode limits
@@ -78,6 +86,11 @@ Milestones of NeuroGenesis. Done items are ticked; the current one is marked **(
 | 5 | Speaking | Humans: language, shared knowledge | A language channel between agents (e.g. chat) |
 
 ## Backlog
+- [ ] Step with an unknown `agent_id`: validate all ids before applying any (today earlier agents already got their keys,
+      and the error is `INTERNAL`, not `BAD_REQUEST`; `EpisodeManager.applyActions`)
+- [ ] `ATTACKED` event: send the target entity type in `item_id` as `observation.proto` says (today always 0)
+- [ ] Food positions in the observation or `EpisodeInfo` (privileged critic input, distance-shaped rewards)
+- [ ] Line-by-line review of the mod (so far only the parts the env layer touches were reviewed)
 - [ ] Choose a project licence
 - [ ] Self-contained Docker image (no downloads at startup, world on tmpfs) for running many servers
 - [ ] Determinism replay test and a 1M-tick soak test
