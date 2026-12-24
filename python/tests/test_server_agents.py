@@ -4,7 +4,8 @@ import math
 
 import pytest
 
-from neurogenesis.mc.actions import action, agent
+from neurogenesis.mc.actions import action
+from neurogenesis.mc.agent import agent
 from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 
 pytestmark = pytest.mark.server

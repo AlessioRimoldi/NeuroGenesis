@@ -14,7 +14,8 @@ import argparse
 import time
 
 from neurogenesis.mc import McClient
-from neurogenesis.mc.actions import action, agent
+from neurogenesis.mc.actions import action
+from neurogenesis.mc.agent import agent
 from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 from neurogenesis.mc.rcon import Rcon
 

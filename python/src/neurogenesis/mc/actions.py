@@ -1,11 +1,10 @@
-"""Helpers to build agent actions and agent configs without touching protobuf directly (scenes: see scene.py)."""
+"""Helpers to build agent actions without touching protobuf directly (agent configs: agent.py, scenes: scene.py)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from neurogenesis.mc.scene import game_mode as _game_mode
-from neurogenesis.mc.v1 import action_pb2, common_pb2, scene_pb2
+from neurogenesis.mc.v1 import action_pb2
 
 #: Held keys, in a fixed order (handy for MultiBinary action spaces).
 KEYS = ("forward", "back", "left", "right", "jump", "sneak", "sprint", "attack", "use")
@@ -70,45 +69,3 @@ def action(
         a.recipes.add(recipe=rid, max=use_max)
     return a
 
-
-def agent(
-    name: str,
-    *,
-    pos: tuple[float, float, float] | None = None,
-    on_surface: bool = False,
-    yaw: float | None = None,
-    health: float | None = None,
-    food: int | None = None,
-    inventory: Iterable[tuple[str, int] | tuple[str, int, int]] = (),
-    respawn_on_death: bool = False,
-    game_mode: str | None = None,
-    recipes: str = "all",
-) -> scene_pb2.AgentConfig:
-    """Builds an AgentConfig. ``inventory`` entries are (item_id, count[, slot]).
-
-    ``pos`` is (x, y, z) with x and z relative to the scene region's min corner (in an arena: plain world
-    coordinates) and y absolute; ``on_surface`` replaces y by the ground height. Without ``pos``: a random standable
-    spot in the region. ``game_mode`` defaults to the scene's. ``recipes`` is the recipe-book policy: ``"all"``
-    (every recipe unlocked each episode) or ``"vanilla"`` (none at start; unlocked by vanilla advancements as
-    ingredients are obtained).
-    """
-    cfg = scene_pb2.AgentConfig(
-        name=name,
-        respawn_on_death=respawn_on_death,
-        recipes=scene_pb2.RecipeUnlock.Value(f"RECIPES_{recipes.upper()}"),
-        on_surface=on_surface,
-    )
-    if game_mode is not None:
-        cfg.game_mode = _game_mode(game_mode)
-    if pos is not None:
-        cfg.spawn_pos.CopyFrom(common_pb2.Vec3d(x=pos[0], y=pos[1], z=pos[2]))
-    if yaw is not None:
-        cfg.spawn_yaw = yaw
-    if health is not None:
-        cfg.health = health
-    if food is not None:
-        cfg.food = food
-    for item in inventory:
-        item_id, count, *slot = item
-        cfg.inventory.add(id=item_id, count=count, slot=slot[0] if slot else -1)
-    return cfg

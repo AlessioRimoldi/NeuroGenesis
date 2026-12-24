@@ -5,7 +5,8 @@ import random
 import time
 
 from neurogenesis.mc import McClient
-from neurogenesis.mc.actions import KEYS, action, agent
+from neurogenesis.mc.actions import KEYS, action
+from neurogenesis.mc.agent import agent
 from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 
 

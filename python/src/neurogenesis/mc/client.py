@@ -6,12 +6,17 @@ import socket
 import time
 from collections.abc import Iterable
 
+from neurogenesis.mc.agent import AgentCfg
 from neurogenesis.mc.framing import read_frame, write_frame
 from neurogenesis.mc.scene import SceneCfg
 from neurogenesis.mc.v1 import action_pb2, control_pb2, scene_pb2
 
 PROTOCOL_VERSION = 3
 DEFAULT_PORT = 25570
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_CONNECTION_TIMEOUT = 60.0
+DEFAULT_TIMEOUT = 300.0
+DEFAULT_CLIENT_NAME = "neurogenesis-python"
 
 
 class McError(RuntimeError):
@@ -28,12 +33,12 @@ class McClient:
 
     def __init__(
         self,
-        host: str = "127.0.0.1",
+        host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
         *,
-        connect_timeout: float = 60.0,
-        timeout: float | None = 300.0,
-        client_name: str = "neurogenesis-python",
+        connect_timeout: float = DEFAULT_CONNECTION_TIMEOUT,
+        timeout: float | None = DEFAULT_TIMEOUT,
+        client_name: str = DEFAULT_CLIENT_NAME,
     ):
         self._sock = _connect_with_retry(host, port, connect_timeout)
         self._sock.settimeout(timeout)
@@ -56,7 +61,7 @@ class McClient:
         *,
         seed: int = 0,
         scene: SceneCfg | scene_pb2.SceneConfig | None = None,
-        agents: Iterable[scene_pb2.AgentConfig] = (),
+        agents: Iterable[AgentCfg | scene_pb2.AgentConfig] = (),
         settle_ticks: int = 5,
         max_episode_ticks: int = 0,
         craftable: bool = False,
@@ -64,12 +69,13 @@ class McClient:
         """Starts an episode in ``scene`` (default: a default arena).
 
         ``seed`` drives the episode's randomness (spawns, food, random assets); terrain comes from the scene's own
-        seed. The result's ``episode`` (also kept as :attr:`episode`) says where the episode runs.
+        seed. ``agents`` are :class:`AgentCfg` (or protobuf ``AgentConfig``); agent ids follow their order.
+        The result's ``episode`` (also kept as :attr:`episode`) says where the episode runs.
         ``craftable=True`` fills ``AgentObs.craftable`` (recipe-book highlights).
         """
         reset = control_pb2.Reset(
             seed=seed,
-            agents=list(agents),
+            agents=[a.to_proto() if isinstance(a, AgentCfg) else a for a in agents],
             settle_ticks=settle_ticks,
             max_episode_ticks=max_episode_ticks,
             obs=control_pb2.ObsConfig(craftable=craftable),

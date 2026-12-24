@@ -2,7 +2,7 @@
 
 import pytest
 
-from neurogenesis.mc.actions import agent
+from neurogenesis.mc.agent import agent
 from neurogenesis.mc.scene import (
     ArenaCfg,
     Box,

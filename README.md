@@ -145,7 +145,8 @@ Python: mc.step(actions)
 | File | Contents |
 |---|---|
 | `client.py` | **McClient**: `reset()`, `step()`, `close()` |
-| `actions.py` | `action()`, `agent()`: build actions and agent configs without touching protobuf |
+| `actions.py` | `action()`: build an agent's action for one step without touching protobuf |
+| `agent.py` | **AgentCfg**: who takes part in an episode (spawn, health, hunger, inventory, game mode, recipes); `agent()` shortcut |
 | `scene.py` | **SceneCfg** and its parts (`ArenaCfg`, `GeneratedCfg`, `RegionCfg`, `RulesCfg`, assets, `FoodCfg`, `SmellCfg`): what an episode runs in |
 | `crafting.py` | **RecipeBook** lookup, menu slot layouts, `craft()` |
 | `rcon.py` | Sends server console commands (used by `watch.py` for `/ng pace`) |
@@ -193,7 +194,8 @@ Python: mc.step(actions)
 
 ```python
 from neurogenesis.mc import McClient
-from neurogenesis.mc.actions import action, agent
+from neurogenesis.mc.actions import action
+from neurogenesis.mc.agent import agent
 from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 
 with McClient() as mc:

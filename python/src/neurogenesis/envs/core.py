@@ -1,3 +1,90 @@
 """Manages McCLient lifecycle, converts protobuf to numpy"""
+from dataclasses import dataclass, field
 
-from neurogenesis.mc.client import McClient
+from collections.abc import Sequence
+from neurogenesis.mc.client import (McClient, 
+                                    DEFAULT_PORT,
+                                    DEFAULT_CLIENT_NAME,
+                                    DEFAULT_CONNECTION_TIMEOUT,
+                                    DEFAULT_HOST,
+                                    DEFAULT_TIMEOUT)
+from neurogenesis.mc.scene import SceneCfg
+from neurogenesis.mc.agent import AgentCfg
+from neurogenesis.envs.state import Frame
+from neurogenesis.mc.v1 import observation_pb2
+
+@dataclass
+class EnvCfg:
+    host: str = DEFAULT_HOST
+    port: int = DEFAULT_PORT
+    connection_timeout: float = DEFAULT_CONNECTION_TIMEOUT
+    timeout: float | None = DEFAULT_TIMEOUT
+    client_name: str = DEFAULT_CLIENT_NAME
+    decimation: int = 10
+    seed: int = 42
+    craftable: bool = False
+    settle_ticks: int = 10
+    scene: SceneCfg = field(default_factory=SceneCfg)
+    agents: Sequence[AgentCfg] = ()
+
+class Env:
+    def __init__(self, cfg: EnvCfg | None = None):
+        self.cfg = cfg or EnvCfg()
+        self.client = McClient(
+            host = self.cfg.host,
+            port= self.cfg.port,
+            connect_timeout=self.cfg.connection_timeout,
+            timeout=self.cfg.timeout,
+            client_name=self.cfg.client_name,
+                               )
+        self.sizes = {
+            "n_recipes": len(self.client.spec.recipe_vocab),
+            "n_event_types": len(observation_pb2.Event.Type.values()),
+            "n": 0
+        }
+        self.episode_length = 0
+        self.episode_index = 0
+    
+    def  __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    @property
+    def n_agents(self):
+        return len(self.frame.alive)
+    
+    @property
+    def step_dt(self):
+        return self.cfg.decimation*0.05
+
+    def reset(self,seed = None):
+        result = self.client.reset(
+            seed=self.cfg.seed + self.episode_index if seed is None else seed,
+            scene=self.cfg.scene,
+            agents = self.cfg.agents,
+            settle_ticks=self.cfg.settle_ticks,
+            craftable=self.cfg.craftable,
+            max_episode_ticks=0,
+            )
+        self.episode = result.episode
+        self.sizes["n"] = len(result.obs)
+        self.frame = Frame.zeros(self.sizes)
+        self.frame.fill(result, result.episode)
+        self.prev_frame = Frame.zeros(self.sizes)
+        self.prev_frame.fill(result, result.episode)
+        self.episode_length = 0
+        self.episode_index += 1
+        return self.frame
+        
+    def step(self, actions):
+        result = self.client.step(actions, ticks=self.cfg.decimation)
+        self.frame, self.prev_frame = self.prev_frame, self.frame
+        self.frame.fill(result, self.episode)
+        self.episode_length += 1
+        return self.frame
+
+    def close(self):
+        self.client.close()
+
