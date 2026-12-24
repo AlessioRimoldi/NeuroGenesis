@@ -43,8 +43,9 @@ def action(
     """Builds an AgentAction.
 
     ``keys`` are held for every tick of the step (names from :data:`KEYS`); ``camera`` is (dyaw, dpitch) in
-    degrees; ``clicks`` are (slot, button[, mode]) applied in the open container screen; ``recipes`` are
-    recipe display ids (or (id, max) pairs) placed with the recipe book before the clicks.
+    degrees, the turn over the whole step, spread evenly over its ticks; ``clicks`` are (slot, button[, mode])
+    applied in the open container screen; ``recipes`` are recipe display ids (or (id, max) pairs) placed with the
+    recipe book before the clicks.
     """
     held = {k for k, v in keys.items() if v} if isinstance(keys, Mapping) else set(keys)
     unknown = held - set(KEYS)

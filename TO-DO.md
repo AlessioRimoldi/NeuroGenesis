@@ -42,18 +42,30 @@ Milestones of NeuroGenesis. Done items are ticked; the current one is marked **(
 - [x] `/ng watch [agent]`; Python `scene.py` config dataclasses; scene integration tests
 
 ### M3a: Steering, the first learned breakthrough **(next)**
+A manager-based env layer (IsaacLab style) in `python/src/neurogenesis/envs/`, tasks in `tasks/`; training stays
+algorithm-agnostic.
 - [ ] `envs/state.py` `Frame` (the data buffer every manager term reads; finish it before the managers)
   - [x] Finish `fill()`; raise errors instead of `assert` (asserts vanish under `python -O`); check `obs[i].agent_id == i`
   - [x] One field table (name → shape, dtype) drives both `zeros()` and `fill()`, so they cannot drift apart
   - [x] Unit tests: fill from a fake `StepResult`; every `AgentObs` field is in the table or listed as ignored
   - [x] `crosshair_entity` → the entity *type* (the entity id is a runtime number, useless to a policy)
   - [ ] `alive` / `terminated` / `truncated` are server facts, inputs to termination terms (e.g. rename to `died`)
-  - [ ] Keep the previous step's Frame and swap the two each step, so "change since last step" terms stay plain functions
-  - [ ] New Frame on every reset (the agent count can change)
-- [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` wrappers around `McClient`
-- [ ] Observation and action spaces: smell (left/right), hunger, optionally body state; forward and turning
-- [ ] Task module "worm": food-collection reward, hunger, episode limits
-- [ ] PPO training script (CleanRL-style or Stable-Baselines3); compare with the hand-coded worm
+  - [x] Keep the previous step's Frame and swap the two each step, so "change since last step" terms stay plain functions
+  - [x] New Frame on every reset (the agent count can change)
+- [x] `mc/agent.py` `AgentCfg`: declarative agent configs
+- [x] Env core (`envs/core.py`): `EnvCfg`, `reset`/`step`, decimation (ticks per step), Frame swap; `scripts/worm_env.py`
+- [x] ObservationManager (groups, concatenated or dict; noise → clip → scale; spaces probed at start), `smell` and
+      `food` terms, worm observations (`tasks/worm.py`), unit tests
+- [x] Camera turns spread evenly over the step's ticks, like a mouse (protocol 4)
+- [ ] ActionManager: one flat Box per agent, each term takes its slice; `keys` (pressed when > 0) and `camera`
+      (continuous yaw/pitch in degrees, clip × scale) terms; tests first
+- [ ] Worm actions (forward + continuous yaw) and proportional steering in the hand-coded worm (no fixed ±15°)
+- [ ] Reward and Termination managers, RL step (obs, reward, terminated, truncated, info), time-out in Python;
+      Event manager (randomisation edits `SceneCfg`/`AgentCfg` before each reset)
+- [ ] Worm task as a full `EnvCfg`: scene, agents, observations, actions, food reward, hunger, episode limits
+- [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` adapters on the Env; `check_env`
+- [ ] Learner interface and our own training loop: TD actor-critic first, PPO as a baseline; compare with the
+      hand-coded worm
 - [ ] Watch the trained policy with `make watch`-style pacing
 
 ### M2: Vision

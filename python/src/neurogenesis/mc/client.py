@@ -11,7 +11,7 @@ from neurogenesis.mc.framing import read_frame, write_frame
 from neurogenesis.mc.scene import SceneCfg
 from neurogenesis.mc.v1 import action_pb2, control_pb2, scene_pb2
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 DEFAULT_PORT = 25570
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_CONNECTION_TIMEOUT = 60.0
