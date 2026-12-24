@@ -19,6 +19,7 @@ from neurogenesis.mc.agent import AgentCfg
 from neurogenesis.mc.rcon import Rcon
 from neurogenesis.mc.scene import ArenaCfg, FoodCfg, SceneCfg, SmellCfg
 from neurogenesis.mc.v1.observation_pb2 import Event
+from neurogenesis.tasks.worm import WORM_OBSERVATIONS
 
 TURN = 15.0  # degrees per step
 
@@ -44,6 +45,7 @@ def main() -> None:
         port=args.port,
         decimation=args.decimation,
         seed=args.seed,
+        observations = WORM_OBSERVATIONS,
         scene=SceneCfg(
             world=ArenaCfg(size=(args.size, args.size)),
             food=FoodCfg(count=args.food, respawn=True, respawn_delay=40),
@@ -62,28 +64,28 @@ def main() -> None:
 
     try:
         with Env(cfg) as env:
-            frame = env.reset()
+            obs = env.reset()
             print(f"{env.n_agents} worm(s) in {env.episode.level}, {args.decimation} tick(s) per step - Ctrl+C to stop")
             collected = np.zeros(env.n_agents, dtype=np.int64)
             last_print = time.monotonic()
             while args.steps == 0 or env.episode_length < args.steps:
-                turn = np.where(frame.smell[:, 0] > frame.smell[:, 1], -TURN, TURN)   # toward the stronger antenna
+                turn = np.where(obs["policy"][:, 0] > obs["policy"][:, 1], -TURN, TURN)   # toward the stronger antenna
                 acts = [action(i, ["forward"], camera=(float(turn[i]), 0.0)) for i in range(env.n_agents)]
 
-                t0, tick_before = time.monotonic(), frame.episode_tick
-                frame = env.step(acts)
-                if frame.episode_tick != tick_before + args.decimation:
-                    raise RuntimeError(f"episode_tick went {tick_before} -> {frame.episode_tick}, "
+                t0, tick_before = time.monotonic(), env.frame.episode_tick
+                obs = env.step(acts)
+                if env.frame.episode_tick != tick_before + args.decimation:
+                    raise RuntimeError(f"episode_tick went {tick_before} -> {env.frame.episode_tick}, "
                                        f"expected +{args.decimation}")
-                collected += frame.event_count[:, Event.PICKED_UP]
+                collected += env.frame.event_count[:, Event.PICKED_UP]
 
                 if rcon is None and args.tps > 0:   # fallback pacing
                     time.sleep(max(0.0, args.decimation / args.tps - (time.monotonic() - t0)))
                 if time.monotonic() - last_print > 5:
                     last_print = time.monotonic()
-                    xz = frame.rel_pos[:, [0, 2]]
+                    xz = env.frame.rel_pos[:, [0, 2]]
                     inside = bool(((xz >= 0) & (xz <= args.size)).all())
-                    print(f"tick {frame.episode_tick:6d}  food collected: {collected.tolist()}  "
+                    print(f"tick {env.frame.episode_tick:6d}  food collected: {collected.tolist()}  "
                           f"all inside the arena: {inside}")
             print(f"done after {env.episode_length} steps, food collected: {collected.tolist()}")
     except KeyboardInterrupt:

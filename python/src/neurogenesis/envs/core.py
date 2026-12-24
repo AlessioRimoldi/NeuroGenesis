@@ -10,7 +10,9 @@ from neurogenesis.mc.client import (McClient,
                                     DEFAULT_TIMEOUT)
 from neurogenesis.mc.scene import SceneCfg
 from neurogenesis.mc.agent import AgentCfg
+from neurogenesis.envs.managers import ObservationCfg
 from neurogenesis.envs.state import Frame
+from neurogenesis.envs.managers import ObservationManager
 from neurogenesis.mc.v1 import observation_pb2
 
 @dataclass
@@ -24,6 +26,7 @@ class EnvCfg:
     seed: int = 42
     craftable: bool = False
     settle_ticks: int = 10
+    observations: ObservationCfg = field(default_factory=ObservationCfg)
     scene: SceneCfg = field(default_factory=SceneCfg)
     agents: Sequence[AgentCfg] = ()
 
@@ -42,6 +45,9 @@ class Env:
             "n_event_types": len(observation_pb2.Event.Type.values()),
             "n": 0
         }
+        self.prev_frame = Frame.zeros({**self.sizes, "n": 1}) 
+        self.frame = Frame.zeros({**self.sizes, "n": 1})
+        self.observation_manager = ObservationManager(self.cfg.observations, self)
         self.episode_length = 0
         self.episode_index = 0
     
@@ -76,14 +82,14 @@ class Env:
         self.prev_frame.fill(result, result.episode)
         self.episode_length = 0
         self.episode_index += 1
-        return self.frame
+        return self.observation_manager.compute()
         
     def step(self, actions):
         result = self.client.step(actions, ticks=self.cfg.decimation)
         self.frame, self.prev_frame = self.prev_frame, self.frame
         self.frame.fill(result, self.episode)
         self.episode_length += 1
-        return self.frame
+        return self.observation_manager.compute()
 
     def close(self):
         self.client.close()

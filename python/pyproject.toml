@@ -11,6 +11,8 @@ dependencies = [
     "numpy>=1.26",
     # Must match the protoc used to generate neurogenesis/mc/v1 (mod/gradle.properties: protobuf_version=4.36.2).
     "protobuf>=7.36.2,<8",
+    "gymnasium>=1.4.0",
+    "pettingzoo>=1.28.0"
 ]
 
 [project.optional-dependencies]
