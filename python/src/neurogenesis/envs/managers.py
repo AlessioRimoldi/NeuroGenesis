@@ -1,7 +1,10 @@
 from dataclasses import dataclass, field
 from typing import Callable
+
 from gymnasium.spaces import Box, Dict
 import numpy as np
+
+from neurogenesis.mc.v1.action_pb2 import AgentAction
 
 @dataclass
 class ObsTerm:
@@ -23,7 +26,6 @@ class ObsGroup:
 @dataclass
 class ObservationCfg:
     groups: dict[str, ObsGroup] = field(default_factory=dict)
-
 
 class ObservationManager:
     def __init__(self, cfg: ObservationCfg, env):
@@ -71,3 +73,57 @@ class ObservationManager:
 
     def reset(self):
         pass 
+
+@dataclass
+class ActTerm:
+    func: Callable
+    dim: int = 1
+    params: dict = field(default_factory=dict)
+    clip: tuple[float, float] | None = None
+    scale: float = 1.0
+
+    def __post_init__(self):
+        if self.scale <= 0:
+            raise ValueError(f"Scale must be positive, scale: {self.scale} was passed")
+        if self.dim < 1:
+            raise ValueError(f"Dimension cannot be < 1, dim: {self.dim} was passed")
+
+@dataclass
+class ActionCfg:
+    terms: dict[str, ActTerm] = field(default_factory = dict)
+
+class ActionManager:
+    def __init__(self, cfg: ActionCfg, env):
+        self.cfg = cfg
+        self.env = env
+        self.term_spaces = {}
+        self.slices = {}
+        self.dim = 0
+        for term_name, term in self.cfg.terms.items():
+            clip = (-np.inf, np.inf) if term.clip is None else term.clip
+            low, high = clip[0], clip[1]
+            self.slices[term_name] = slice(self.dim, self.dim + term.dim)
+            self.term_spaces[term_name] = Box(low, high, shape = (term.dim,), dtype=np.float32)
+            self.dim += term.dim
+        if self.dim == 0:
+            self.space = Box(-np.inf, np.inf, shape=(0,), dtype=np.float32)
+        else:
+            low = np.concatenate([b.low for b in self.term_spaces.values()])
+            high = np.concatenate([b.high for b in self.term_spaces.values()])
+            self.space = Box(low = low, high = high, shape = (self.dim,), dtype = np.float32)
+
+    def process(self, actions):
+        self.raw = np.array(actions, dtype=np.float32)
+        self.processed = self.raw.copy()
+        if self.raw.shape != (self.env.n_agents, self.dim):
+            raise ValueError(f"Wrong action dimensions (n_agents, dim) expected: {(self.env.n_agents, self.dim)}, received: {self.raw.shape}")
+        msgs = []
+        for i in range(self.env.n_agents):
+            msgs.append(AgentAction(agent_id=i))
+        for term_name, term in self.cfg.terms.items():
+            a = self.processed[:,self.slices[term_name]]
+            if term.clip is not None:
+                np.clip(a, term.clip[0], term.clip[1], out=a)
+            a *= term.scale
+            term.func(self.env, a, msgs, **term.params)
+        return msgs

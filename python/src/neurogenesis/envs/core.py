@@ -10,9 +10,8 @@ from neurogenesis.mc.client import (McClient,
                                     DEFAULT_TIMEOUT)
 from neurogenesis.mc.scene import SceneCfg
 from neurogenesis.mc.agent import AgentCfg
-from neurogenesis.envs.managers import ObservationCfg
+from neurogenesis.envs.managers import ObservationCfg, ActionCfg, ObservationManager, ActionManager
 from neurogenesis.envs.state import Frame
-from neurogenesis.envs.managers import ObservationManager
 from neurogenesis.mc.v1 import observation_pb2
 
 @dataclass
@@ -28,6 +27,7 @@ class EnvCfg:
     settle_ticks: int = 10
     observations: ObservationCfg = field(default_factory=ObservationCfg)
     scene: SceneCfg = field(default_factory=SceneCfg)
+    actions: ActionCfg = field(default_factory=ActionCfg)
     agents: Sequence[AgentCfg] = ()
 
 class Env:
@@ -48,6 +48,7 @@ class Env:
         self.prev_frame = Frame.zeros({**self.sizes, "n": 1}) 
         self.frame = Frame.zeros({**self.sizes, "n": 1})
         self.observation_manager = ObservationManager(self.cfg.observations, self)
+        self.action_manager = ActionManager(self.cfg.actions, self)
         self.episode_length = 0
         self.episode_index = 0
     
@@ -85,7 +86,8 @@ class Env:
         return self.observation_manager.compute()
         
     def step(self, actions):
-        result = self.client.step(actions, ticks=self.cfg.decimation)
+        msgs = self.action_manager.process(actions)
+        result = self.client.step(msgs, ticks=self.cfg.decimation)
         self.frame, self.prev_frame = self.prev_frame, self.frame
         self.frame.fill(result, self.episode)
         self.episode_length += 1
