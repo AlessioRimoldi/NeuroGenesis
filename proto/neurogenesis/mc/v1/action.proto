@@ -5,8 +5,9 @@ package neurogenesis.mc.v1;
 option java_package = "neurogenesis.mc.proto.v1";
 option java_multiple_files = true;
 
-// One agent's input for one Step. Keys are "held" for every tick of the step;
-// the remaining fields are one-shot and applied on the first tick only.
+// One agent's input for one Step. Keys are "held" for every tick of the step; the camera turn is spread evenly
+// over the step's ticks (like a mouse moving while the keys are held); the remaining fields are one-shot and
+// applied on the first tick only.
 message AgentAction {
   uint32 agent_id = 1;
 
@@ -21,9 +22,11 @@ message AgentAction {
   bool attack = 9;
   bool use = 10;
 
-  // One-shot.
+  // Camera: the turn over the whole step, spread evenly over its ticks (protocol 4; before, all on the first tick).
   float camera_dyaw = 11;      // degrees, positive = turn right
   float camera_dpitch = 12;    // degrees, positive = look down
+
+  // One-shot.
   uint32 hotbar = 13;          // 0 = no change, 1-9 = select slot
   bool drop = 14;              // drop one item of the selected stack
   bool drop_stack = 15;

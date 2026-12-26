@@ -108,6 +108,13 @@ public final class ClientEmulator {
 		}
 
 		syncScreenWithServer();
+		// Like a mouse moving while the keys are held: a share of the step's turn on every tick, before movement.
+		float[] camera = in.takeCameraSlice();
+		if (camera != null) {
+			player.setYRot(player.getYRot() + camera[0]);
+			player.setXRot(Mth.clamp(player.getXRot() + camera[1], -90.0F, 90.0F));
+			player.setYHeadRot(player.getYRot());
+		}
 		if (in.hasOneShots()) {
 			applyOneShots(in, net);
 			in.clearOneShots();
@@ -172,11 +179,6 @@ public final class ClientEmulator {
 	// ------------------------------------------------------------------ one-shot actions
 
 	private void applyOneShots(AgentInput in, ServerGamePacketListenerImpl net) {
-		if (in.cameraDyaw != 0 || in.cameraDpitch != 0) {
-			player.setYRot(player.getYRot() + in.cameraDyaw);
-			player.setXRot(Mth.clamp(player.getXRot() + in.cameraDpitch, -90.0F, 90.0F));
-			player.setYHeadRot(player.getYRot());
-		}
 		if (in.hotbar >= 1 && in.hotbar <= 9 && !screenOpen) {
 			net.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(in.hotbar - 1));
 		}

@@ -63,6 +63,34 @@ def test_jump_height(client):
     assert r.obs[0].on_ground
 
 
+@pytest.mark.parametrize("ticks", [1, 3, 10])
+def test_camera_turn_total_is_exact(client, ticks):
+    """The whole turn arrives within the step, however many ticks it is spread over."""
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0)])
+    o = client.step([action(0, camera=(37.5, -20.0))], ticks=ticks).obs[0]
+    assert o.yaw == pytest.approx(37.5, abs=1e-3)
+    assert o.pitch == pytest.approx(-20.0, abs=1e-3)
+
+
+def _turn_while_walking(client, steps):
+    """Walks forward from yaw 0 (facing +Z) through steps of (dyaw, ticks); returns (dx, dz, final yaw)."""
+    client.reset(seed=1, scene=SceneCfg(world=ArenaCfg(size=(32, 32))), agents=[agent("a", pos=CENTER, yaw=0)])
+    p0 = client.step(ticks=1).obs[0].pos
+    for dyaw, ticks in steps:
+        o = client.step([action(0, ["forward"], camera=(dyaw, 0))], ticks=ticks).obs[0]
+    return o.pos.x - p0.x, o.pos.z - p0.z, o.yaw
+
+
+def test_camera_turn_is_spread_over_the_step(client):
+    """A 90° right turn (+Z towards -X) while walking. Spread over the step, the path curves like with a mouse;
+    applied all on the first tick, the agent would turn before moving and walk straight towards -X."""
+    dx, dz, yaw = _turn_while_walking(client, [(90.0, 20)])
+    assert yaw == pytest.approx(90.0, abs=1e-3)
+    assert dz > 0.5 and dx < -0.5
+    snap_dx, snap_dz, _ = _turn_while_walking(client, [(90.0, 1), (0.0, 19)])
+    assert abs(snap_dz) < 0.1 and snap_dx < -0.5
+
+
 def test_mine_grass_by_hand(client):
     client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0)])
     r = client.step([action(0, camera=(0, 90))], ticks=1)  # look straight down

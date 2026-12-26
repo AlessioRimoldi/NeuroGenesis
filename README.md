@@ -132,7 +132,7 @@ Python: mc.step(actions)
 | `net/` | TCP socket and message framing; one Python client at a time |
 | `sim/` | **Lockstep**: the tick barrier and pacing. **EpisodeManager**: reset, actions, per-tick bookkeeping, observations. **Vocab**: id tables for Python |
 | `agent/` | **AgentPlayer**: a server-side player, fully simulated on the server, that records events. **AgentManager**: spawn, reset, remove. **AgentConnection**: a connection with no client behind it |
-| `input/` | **AgentInput**: keys held this step plus one-off actions. **ClientEmulator**: copies the real client's behaviour (mining timing, use repeat, menus, recipe book). **Crosshair**: what the agent looks at |
+| `input/` | **AgentInput**: keys held this step, the step's camera turn and one-off actions. **ClientEmulator**: copies the real client's behaviour (mining timing, use repeat, menus, recipe book). **Crosshair**: what the agent looks at |
 | `crafting/` | **RecipeIndex**: all recipes with ids and stations. **RecipePolicy**: the `all` / `vanilla` unlock flag. **CraftableTracker**: the cached "craftable now" list |
 | `scene/` | **SceneManager**: the runtime levels scenes run in (Fantasy), building or generating a scene's base and restoring it. **RegionSnapshot**: copy and restore of the play area. **ArenaBuilder**, **AssetPlacer** (boxes, features, structures, templates, entities), **SpawnFinder** (places to stand), **FoodSpawner**, **SceneRules** |
 | `sense/` | **SmellField**: the smell, diffusing in 3-D through air. **SmellSense**: the left and right antennas |
@@ -161,8 +161,10 @@ Python: mc.step(actions)
   is simulated by their own client, they are fully simulated on the server.
 - **Actions:**
   - MineRL-style held keys: `forward back left right jump sneak sprint attack use`;
-  - one-off actions: camera, hotbar, drop, swap hands, inventory open/close, `click_slot`, and recipe-book
-    placement.
+  - camera turns (yaw, pitch in degrees), spread evenly over the step's ticks like a mouse moving while the keys
+    are held;
+  - one-off actions on the step's first tick: hotbar, drop, swap hands, inventory open/close, `click_slot`, and
+    recipe-book placement.
   The client emulator does what the vanilla client does with key presses, then calls the server's own packet
   handlers. Agents therefore get exactly the server-side rules that human players get.
 - **Observations:** Python receives each agent's full state and decides what each agent may perceive:
@@ -278,9 +280,9 @@ print([book.result_name(book[i]) for i in r.obs[0].craftable])        # e.g. cra
 
 ## Next steps
 
-1. **Steering: the first learned breakthrough.** A Gymnasium/PettingZoo wrapper and a "worm" task (smell and
-   hunger in; forward and turn out; food as reward), trained with PPO, so the behaviour in `make watch` is
-   learned instead of hand-coded.
+1. **Steering: the first learned breakthrough.** A manager-based env layer with Gymnasium/PettingZoo adapters and
+   a "worm" task (smell and hunger in; keys and continuous camera out; food as reward), trained with our own
+   algorithms (PPO as a baseline), so the behaviour in `make watch` is learned instead of hand-coded.
 2. **M2, vision.** Real Minecraft rendering of each agent's first-person view, needed from the second
    breakthrough (reinforcing, early vertebrates) on. Start with a "host client", measure its limits, then decide
    whether separate camera clients are needed.

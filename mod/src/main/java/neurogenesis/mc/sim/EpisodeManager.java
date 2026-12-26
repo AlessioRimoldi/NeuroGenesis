@@ -197,11 +197,12 @@ public final class EpisodeManager implements Simulation {
 	@Override
 	public void applyActions(Step step) {
 		Set<Integer> mentioned = new HashSet<>();
+		int ticks = Math.max(1, step.getTicks());   // as many as Lockstep runs for this step
 		for (AgentAction action : step.getActionsList()) {
 			AgentPlayer agent = agents.get(action.getAgentId());
 			mentioned.add(action.getAgentId());
 			if (!agent.isTerminated()) {
-				agent.input().set(action);
+				agent.input().set(action, ticks);
 			}
 		}
 		for (AgentPlayer agent : agents.agents()) {
