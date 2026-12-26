@@ -59,10 +59,13 @@ algorithm-agnostic.
 - [x] Camera turns spread evenly over the step's ticks, like a mouse (protocol 4)
 - [ ] ActionManager: one flat Box per agent, each term takes its slice; `keys` (pressed when > 0) and `camera`
       (continuous yaw/pitch in degrees, clip × scale) terms; tests first
-- [ ] Worm actions (forward + continuous yaw) and proportional steering in the hand-coded worm (no fixed ±15°)
+- [x] Worm actions (forward + continuous yaw) and proportional steering in the hand-coded worm (no fixed ±15°), with
+      a touch reflex: proportional steering alone leaves worms pressed into walls and corners (food 14 → 134 in 6000
+      ticks with the reflex)
 - [ ] Reward and Termination managers, RL step (obs, reward, terminated, truncated, info), time-out in Python;
       Event manager (randomisation edits `SceneCfg`/`AgentCfg` before each reset)
-- [ ] Worm task as a full `EnvCfg`: scene, agents, observations, actions, food reward, hunger, episode limits
+- [ ] Worm task as a full `EnvCfg`: scene, agents, observations, actions, food reward, hunger, episode limits; a
+      touch or speed observation, so a learned worm can find the same way out of walls
 - [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` adapters on the Env; `check_env`
 - [ ] Learner interface and our own training loop: TD actor-critic first, PPO as a baseline; compare with the
       hand-coded worm
@@ -102,7 +105,13 @@ algorithm-agnostic.
       and the error is `INTERNAL`, not `BAD_REQUEST`; `EpisodeManager.applyActions`)
 - [ ] `ATTACKED` event: send the target entity type in `item_id` as `observation.proto` says (today always 0)
 - [ ] Food positions in the observation or `EpisodeInfo` (privileged critic input, distance-shaped rewards)
-- [ ] Line-by-line review of the mod (so far only the parts the env layer touches were reviewed)
+- [ ] Code review once the managers are complete: the env layer, then the mod line by line (so far only the parts
+      the env layer touches were reviewed)
+- [ ] Stray item entities survive resets: `worm_env.py` found 3 apples in the arena level that the scene did not
+      place (two outside the 24 × 24 arena at y 70, one floating above it at y 71); probably left by earlier sessions
+      or the server tests. They are not smell sources (only the spawner's own food is), but they should be cleared
+- [ ] Smell at the region edge: positions within half a block of the edge read the edge cell (the sample is clamped
+      to the box), so in a corner both antennas read exactly the same value
 - [ ] Choose a project licence
 - [ ] Self-contained Docker image (no downloads at startup, world on tmpfs) for running many servers
 - [ ] Determinism replay test and a 1M-tick soak test
