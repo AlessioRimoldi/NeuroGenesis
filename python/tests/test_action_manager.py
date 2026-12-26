@@ -6,8 +6,7 @@ Written from the manager's contract, not from its code:
 - process(actions) checks the shape (ValueError otherwise), clips then scales each slice, builds one AgentAction
   per agent (agent_id 0..N-1, everything else off/zero) and lets each term write its fields into them in place;
 - it keeps raw (the input, float32) and processed (after clip and scale), and never changes the caller's array;
-- term functions are func(env, a, msgs, **params); keys presses a key when its value is > 0; camera turns by
-  a × max_rate × env.step_dt degrees (max_rate in degrees per second), so a turn rate means the same at any decimation;
+- term functions are func(env, a, msgs, **params) (the terms themselves are tested in test_terms.py);
 - scale must be > 0 and dim >= 1.
 """
 
@@ -16,16 +15,13 @@ import pytest
 from gymnasium.spaces import Box
 
 from neurogenesis.envs.managers import ActionCfg, ActionManager, ActTerm
-from neurogenesis.envs.mdp import actions as mdp
 from neurogenesis.envs.state import Frame
-from neurogenesis.mc.actions import KEYS
 from neurogenesis.mc.v1 import observation_pb2
 from neurogenesis.mc.v1.action_pb2 import AgentAction
 
 N_EVENT_TYPES = len(observation_pb2.Event.Type.values())
 INF = np.inf
 STEP_DT = 0.5   # seconds per step: decimation 10
-RATE = 60.0     # degrees per second used in the camera tests: one unit of action turns 30° per step
 
 
 class FakeEnv:
@@ -60,12 +56,14 @@ def nothing(env, a, msgs, **params):
     pass
 
 
+def turn(env, a, msgs):
+    """A term that writes its column into each agent's message."""
+    for i, msg in enumerate(msgs):
+        msg.camera_dyaw = float(a[i, 0])
+
+
 def manager(env=None, **terms) -> ActionManager:
     return ActionManager(ActionCfg(terms), env if env is not None else FakeEnv())
-
-
-def no_keys_pressed(msg) -> bool:
-    return not any(getattr(msg, k) for k in KEYS)
 
 
 # --------------------------------------------------------------------------------------------------------- config
@@ -233,11 +231,11 @@ def test_array_likes_and_integers_are_accepted():
 
 
 def test_every_process_builds_new_messages():
-    m = manager(FakeEnv(2), turn=ActTerm(mdp.camera, dim=1, params={"max_rate": RATE}))
+    m = manager(FakeEnv(2), turn=ActTerm(turn, dim=1))
     first = m.process(np.array([[0.5], [1.0]]))
     second = m.process(np.array([[-0.5], [0.0]]))
-    assert [x.camera_dyaw for x in first] == [15.0, 30.0]
-    assert [x.camera_dyaw for x in second] == [-15.0, 0.0]
+    assert [x.camera_dyaw for x in first] == [0.5, 1.0]
+    assert [x.camera_dyaw for x in second] == [-0.5, 0.0]
 
 
 def test_works_with_more_agents_after_a_reset():
@@ -248,98 +246,3 @@ def test_works_with_more_agents_after_a_reset():
     assert [x.agent_id for x in m.process(np.zeros((5, 1)))] == [0, 1, 2, 3, 4]
     with pytest.raises(ValueError):
         m.process(np.zeros((1, 1)))
-
-
-# ---------------------------------------------------------------------------------------------------------- terms
-
-
-def test_keys_pressed_only_above_zero():
-    msgs = manager(FakeEnv(5), move=ActTerm(mdp.keys, dim=1)).process(np.array([[1.0], [0.01], [0.0], [-0.01], [-5.0]]))
-    assert [x.forward for x in msgs] == [True, True, False, False, False]
-
-
-def test_keys_default_is_forward_only():
-    (msg,) = manager(FakeEnv(1), move=ActTerm(mdp.keys, dim=1)).process(np.ones((1, 1)))
-    assert msg.forward
-    assert [k for k in KEYS if getattr(msg, k)] == ["forward"]
-
-
-def test_keys_follow_the_given_order():
-    keys = ("jump", "left", "sprint")
-    msgs = manager(FakeEnv(2), move=ActTerm(mdp.keys, dim=3, params={"keys": keys})).process(
-        np.array([[1.0, -1.0, 1.0], [-1.0, 1.0, -1.0]])
-    )
-    assert [k for k in KEYS if getattr(msgs[0], k)] == ["jump", "sprint"]
-    assert [k for k in KEYS if getattr(msgs[1], k)] == ["left"]
-
-
-def test_keys_can_be_any_player_key():
-    msgs = manager(FakeEnv(1), all=ActTerm(mdp.keys, dim=len(KEYS), params={"keys": KEYS})).process(
-        np.ones((1, len(KEYS)))
-    )
-    assert all(getattr(msgs[0], k) for k in KEYS)
-
-
-def test_camera_yaw_by_default():
-    msgs = manager(FakeEnv(2), turn=ActTerm(mdp.camera, dim=1, params={"max_rate": RATE})).process(
-        np.array([[0.5], [-1.0]])
-    )
-    assert [(x.camera_dyaw, x.camera_dpitch) for x in msgs] == [(15.0, 0.0), (-30.0, 0.0)]
-    assert all(no_keys_pressed(x) for x in msgs)
-
-
-def test_camera_pitch_only():
-    look = ActTerm(mdp.camera, dim=1, params={"max_rate": RATE, "yaw": False, "pitch": True})
-    msgs = manager(FakeEnv(1), look=look).process(np.array([[0.5]]))
-    assert (msgs[0].camera_dyaw, msgs[0].camera_dpitch) == (0.0, 15.0)
-
-
-def test_camera_yaw_then_pitch():
-    look = ActTerm(mdp.camera, dim=2, params={"max_rate": RATE, "pitch": True})
-    msgs = manager(FakeEnv(1), look=look).process(np.array([[0.5, -0.25]]))
-    assert (msgs[0].camera_dyaw, msgs[0].camera_dpitch) == (15.0, -7.5)
-
-
-@pytest.mark.parametrize("step_dt", [0.05, 0.25, 0.5])
-def test_camera_rate_is_per_second(step_dt):
-    """The same action turns the same number of degrees per second at any decimation."""
-    turn = ActTerm(mdp.camera, dim=1, params={"max_rate": RATE})
-    (msg,) = manager(FakeEnv(1, step_dt=step_dt), turn=turn).process(np.array([[0.5]]))
-    assert msg.camera_dyaw == pytest.approx(0.5 * RATE * step_dt)
-
-
-def test_camera_default_rate_is_a_real_turn():
-    (msg,) = manager(FakeEnv(1, step_dt=1.0), turn=ActTerm(mdp.camera, dim=1)).process(np.ones((1, 1)))
-    assert msg.camera_dyaw >= 90.0, "a full turn for one second should be at least 90 degrees"
-
-
-def test_camera_needs_yaw_or_pitch():
-    with pytest.raises(ValueError):
-        manager(FakeEnv(1), look=ActTerm(mdp.camera, dim=1, params={"yaw": False})).process(np.ones((1, 1)))
-
-
-def test_keys_and_camera_together():
-    """Two terms build the same messages: each sets only its own fields."""
-    turn = ActTerm(mdp.camera, dim=1, clip=(-1, 1), params={"max_rate": RATE})
-    m = manager(FakeEnv(2), move=ActTerm(mdp.keys, dim=1), turn=turn)
-    msgs = m.process(np.array([[1.0, 0.5], [-1.0, -2.0]]))
-    assert [(x.forward, x.camera_dyaw) for x in msgs] == [(True, 15.0), (False, -30.0)]
-
-
-# ----------------------------------------------------------------------------------------------------- worm task
-
-
-@pytest.mark.parametrize("step_dt", [0.05, 0.5])
-def test_worm_actions_forward_and_turn(step_dt):
-    """worm_env.py sends rows [move, turn]: move > 0 walks forward, turn in [-1, 1] turns (+ = right)."""
-    from neurogenesis.tasks.worm import WORM_ACTIONS
-
-    m = ActionManager(WORM_ACTIONS, FakeEnv(4, step_dt=step_dt))
-    assert m.space.shape == (2,)
-    assert (m.space.low[1], m.space.high[1]) == (-1.0, 1.0)
-    msgs = m.process(np.array([[1.0, 1.0], [1.0, -1.0], [-1.0, 0.0], [1.0, 5.0]]))
-    assert [x.forward for x in msgs] == [True, True, False, True]
-    full_right, full_left, straight, beyond = (x.camera_dyaw for x in msgs)
-    assert full_right > 0 and full_left == -full_right and straight == 0
-    assert beyond == full_right   # clipped to a full turn
-    assert full_right / step_dt >= 90.0, "a full turn should be at least 90 degrees per second"
