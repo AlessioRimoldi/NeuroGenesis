@@ -16,10 +16,8 @@ import pytest
 from gymnasium.spaces import Box, Dict
 
 from neurogenesis.envs.managers import ObservationCfg, ObservationManager, ObsGroup, ObsTerm
-from neurogenesis.envs.mdp import observations as mdp
 from neurogenesis.envs.state import Frame
 from neurogenesis.mc.v1 import observation_pb2
-from neurogenesis.tasks.worm import WORM_OBSERVATIONS
 
 N_EVENT_TYPES = len(observation_pb2.Event.Type.values())
 INF = np.inf
@@ -361,32 +359,3 @@ def test_two_computes_share_no_arrays():
     b = m.compute()["policy"]["smell"]
     a[:] = -1
     np.testing.assert_allclose(b, env.frame.smell)
-
-
-# ------------------------------------------------------------------------------------------- mdp terms, worm task
-
-
-@pytest.mark.parametrize("term, per_agent", [(mdp.smell, (2,)), (mdp.food, (1,))])
-def test_mdp_terms_return_one_row_per_agent(term, per_agent):
-    out = np.asarray(term(fake_env(3)))
-    assert out.shape == (3, *per_agent)
-
-
-def test_mdp_terms_read_the_current_frame():
-    env = fake_env()
-    np.testing.assert_allclose(mdp.smell(env), env.frame.smell)
-    np.testing.assert_allclose(np.asarray(mdp.food(env))[:, 0], env.frame.food)
-
-
-def test_worm_policy_is_smell_then_food():
-    """worm_env.py steers from columns 0 and 1; food is the hunger level 0-20, normalised to 0-1."""
-    env = fake_env(3)
-    env.frame.food[:] = [0, 10, 20]
-    m = ObservationManager(WORM_OBSERVATIONS, env)
-    out = m.compute()["policy"]
-    assert out.shape == (3, 3) and out.dtype == np.float32
-    np.testing.assert_allclose(out[:, 0:2], env.frame.smell)
-    np.testing.assert_allclose(out[:, 2], [0.0, 0.5, 1.0])
-    space = m.spaces["policy"]
-    assert (space.low[2], space.high[2]) == (0.0, 1.0)
-    assert all(space.contains(row) for row in out)

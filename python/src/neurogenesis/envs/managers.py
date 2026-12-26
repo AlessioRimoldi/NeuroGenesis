@@ -127,3 +127,49 @@ class ActionManager:
             a *= term.scale
             term.func(self.env, a, msgs, **term.params)
         return msgs
+
+@dataclass
+class RewTerm:
+    func: Callable
+    weight: float 
+    rate: bool = False
+    params: dict = field(default_factory=dict)
+
+@dataclass
+class RewardCfg:
+    terms: dict[str, RewTerm] = field(default_factory=dict)
+
+class RewardManager:
+    def __init__(self, cfg: RewardCfg ,env):
+        self.env = env
+        self.cfg = cfg
+        self.step_reward = {}
+        self.episode_sums = {term_name: np.zeros(self.env.n_agents,dtype=np.float32) for term_name in self.cfg.terms.keys()}
+
+    def compute(self, active = None):
+        if active is None:
+            active = np.ones(self.env.n_agents, dtype=bool)
+        r = np.zeros(self.env.n_agents, dtype=np.float32)
+        for term_name, term in self.cfg.terms.items():
+            out = term.func(self.env, **term.params)
+            out = np.asarray(out, dtype=np.float32)
+            if out.shape != (self.env.n_agents,):
+                raise ValueError(f"Received reward shape {out.shape}, expected {(self.env.n_agents,)}")
+            dt = self.env.step_dt if term.rate else 1.0
+            reward = out*term.weight*dt
+            masked_rewards = np.multiply(reward, active)
+            self.step_reward[term_name] = masked_rewards
+            self.episode_sums[term_name] += masked_rewards
+            r += masked_rewards   
+        return r
+
+    def reset(self, agents=None):
+        out = {}
+        if agents is None:
+            out = self.episode_sums
+            self.episode_sums = {n: np.zeros(self.env.n_agents, dtype=np.float32) for n in self.cfg.terms.keys()}
+        else:
+            for term_name in self.cfg.terms.keys():
+                out[term_name] = self.episode_sums[term_name][agents]
+                self.episode_sums[term_name][agents] = 0.0
+        return out
