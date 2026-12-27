@@ -31,9 +31,9 @@ class EnvCfg:
     agents: Sequence[AgentCfg] = ()
 
 class Env:
-    def __init__(self, cfg: EnvCfg | None = None):
+    def __init__(self, cfg: EnvCfg | None = None, client = None):
         self.cfg = cfg or EnvCfg()
-        self.client = McClient(
+        self.client = client if client is not None else McClient(
             host = self.cfg.host,
             port= self.cfg.port,
             connect_timeout=self.cfg.connection_timeout,
