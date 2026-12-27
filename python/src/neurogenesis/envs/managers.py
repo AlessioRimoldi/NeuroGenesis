@@ -173,3 +173,33 @@ class RewardManager:
                 out[term_name] = self.episode_sums[term_name][agents]
                 self.episode_sums[term_name][agents] = 0.0
         return out
+
+@dataclass
+class DoneTerm:
+    func: Callable
+    params: dict = field(default_factory=dict)
+    time_out: bool = False
+
+@dataclass
+class TerminationCfg:
+    terms: dict[str, DoneTerm] = field(default_factory=dict)
+
+class TerminationManager:
+    def __init__(self, cfg: TerminationCfg, env):
+        self.cfg = cfg
+        self.env = env
+        self.fired = {}
+
+    def compute(self):
+        self.terminated = np.zeros(self.env.n_agents, dtype=bool)
+        self.truncated = np.zeros(self.env.n_agents, dtype=bool)
+        for term_name, term in self.cfg.terms.items():
+            out = np.asarray(term.func(self.env, **term.params), dtype=bool)
+            if out.shape != (self.env.n_agents,):
+                raise ValueError(f"Termination function returned wrong shape {out.shape}, expected {(self.env.n_agents,)}.")
+            self.fired[term_name] = out
+            if term.time_out:
+                self.truncated |= out
+            else:
+                self.terminated |= out
+        return (self.terminated, self.truncated)
