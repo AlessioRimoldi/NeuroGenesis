@@ -57,16 +57,22 @@ algorithm-agnostic.
 - [x] ObservationManager (groups, concatenated or dict; noise → clip → scale; spaces probed at start), `smell` and
       `food` terms, worm observations (`tasks/worm.py`), unit tests
 - [x] Camera turns spread evenly over the step's ticks, like a mouse (protocol 4)
-- [ ] ActionManager: one flat Box per agent, each term takes its slice; `keys` (pressed when > 0) and `camera`
-      (continuous yaw/pitch in degrees, clip × scale) terms; tests first
+- [x] ActionManager: one flat Box per agent, each term takes its slice; `keys` (pressed when > 0) and `camera`
+      (turn rate in degrees per second × `step_dt`, the same at any decimation) terms; tests first
 - [x] Worm actions (forward + continuous yaw) and proportional steering in the hand-coded worm (no fixed ±15°), with
       a touch reflex: proportional steering alone leaves worms pressed into walls and corners (food 14 → 134 in 6000
       ticks with the reflex)
-- [ ] Reward and Termination managers, RL step (obs, reward, terminated, truncated, info), time-out in Python;
-      Event manager (randomisation edits `SceneCfg`/`AgentCfg` before each reset)
-- [ ] Worm task as a full `EnvCfg`: scene, agents, observations, actions, food reward, hunger, episode limits; a
+- [x] RewardManager (weighted terms, rate terms × `step_dt`, per-agent episode sums) and TerminationManager
+      (terminated / time-out terms); `picked_up`, `died`, `time_out` terms; worm rewards and terminations; tests first
+- [x] Term tests by contract (`test_terms.py`): every mdp term and task config is found and checked, no names
+- [x] `RLEnv` (`envs/rl_env.py`): step → (obs, reward, terminated, truncated, info) per agent; time-out and
+      auto-reset with `info["final_obs"]`; agents that respawn start a new trajectory, agents dead for good (or ended
+      by another term) wait, inactive, for the world reset; `Env` takes a client (tests use a scripted fake);
+      `worm_env.py` on it, at decimation 1 and 10 (returns checked against the pickup events)
+- [ ] Event manager (randomisation edits `SceneCfg`/`AgentCfg` before each reset)
+- [ ] Worm task as a full `RLEnvCfg`: scene, agents, observations, actions, food reward, hunger, episode limits; a
       touch or speed observation, so a learned worm can find the same way out of walls
-- [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` adapters on the Env; `check_env`
+- [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` adapters on the RLEnv; `check_env` **(next)**
 - [ ] Learner interface and our own training loop: TD actor-critic first, PPO as a baseline; compare with the
       hand-coded worm
 - [ ] Watch the trained policy with `make watch`-style pacing
@@ -110,6 +116,8 @@ algorithm-agnostic.
 - [ ] Stray item entities survive resets: `worm_env.py` found 3 apples in the arena level that the scene did not
       place (two outside the 24 × 24 arena at y 70, one floating above it at y 71); probably left by earlier sessions
       or the server tests. They are not smell sources (only the spawner's own food is), but they should be cleared
+- [ ] An agent ended by a term other than death waits, inactive, for the world reset: respawning one agent on request
+      needs a server feature (e.g. a per-agent reset in `Step`)
 - [ ] Smell at the region edge: positions within half a block of the edge read the edge cell (the sample is clamped
       to the box), so in a corner both antennas read exactly the same value
 - [ ] Choose a project licence
