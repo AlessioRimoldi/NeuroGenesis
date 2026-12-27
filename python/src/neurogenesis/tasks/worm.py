@@ -4,10 +4,13 @@ from neurogenesis.envs.managers import (ObsTerm,
                                         ActTerm,
                                         ActionCfg,
                                         RewTerm,
-                                        RewardCfg)
+                                        RewardCfg,
+                                        DoneTerm,
+                                        TerminationCfg)
 from neurogenesis.envs.mdp.observations import smell, food
 from neurogenesis.envs.mdp.actions import keys, camera
 from neurogenesis.envs.mdp.rewards import picked_up
+from neurogenesis.envs.mdp.terminations import time_out, died
 
 WORM_ACTIONS = ActionCfg(
     terms={
@@ -28,6 +31,18 @@ WORM_REWARDS = RewardCfg(
             weight=1.0,
             rate=False,
         )
+    }
+)
+
+WORM_TERMINATIONS = TerminationCfg(
+    terms={
+        "time_out":DoneTerm(
+            func=time_out,
+            time_out=True
+        ),
+        "died": DoneTerm(
+            func=died,
+        ),
     }
 )
 
