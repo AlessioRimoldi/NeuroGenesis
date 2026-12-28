@@ -9,6 +9,11 @@ Contract:
   happened during the reset (settle ticks) is rewarded, and every episode sum starts at zero.
 - Episode seeds: cfg.seed, then +1 for every following reset (auto-resets included); reset(seed=s) restarts the
   sequence at s, so the resets after a seeded one are reproducible.
+- Env(cfg) needs at least one agent (ValueError, before connecting); it works on its own copy of cfg, so envs built
+  from one cfg share no term state. step() before the first reset() raises RuntimeError.
+- Env.reset(seed=None) -> (obs, info) and Env.step(actions) -> (obs, info), info {} (IsaacLab's base env).
+- env.rng: a numpy Generator seeded with each episode's seed at reset (observation noise draws from it), so the same
+  seed gives the same noisy observations.
 - Observation terms with state (see ObservationManager.reset) start over for everyone at every reset, before the
   first observation, and for an agent that ended, from its next observation on.
 - step(actions) -> (obs, reward, terminated, truncated, info): reward (N,) float32, terminated and truncated (N,) bool.
@@ -171,10 +176,54 @@ def test_cfgs_share_no_defaults():
 def test_env_uses_the_given_client():
     fake = FakeClient()
     env = Env(make_cfg(2, cfg_class=EnvCfg), client=fake)
-    obs = env.reset()
-    assert fake.resets and obs["policy"].shape == (2, 2)
-    env.step(np.zeros((2, 2)))
-    assert len(fake.steps) == 1
+    obs, info = env.reset()
+    assert fake.resets and obs["policy"].shape == (2, 2) and info == {}
+    obs, info = env.step(np.zeros((2, 2)))
+    assert len(fake.steps) == 1 and obs["policy"].shape == (2, 2) and info == {}
+
+
+@pytest.mark.parametrize("cfg_class", [EnvCfg, None])
+def test_an_env_needs_agents(cfg_class):
+    env_class = Env if cfg_class is EnvCfg else RLEnv
+    with pytest.raises(ValueError):
+        env_class(make_cfg(0, cfg_class=cfg_class))   # no client given: must fail before trying to connect
+
+
+@pytest.mark.parametrize("cfg_class", [EnvCfg, None])
+def test_step_before_reset_raises(cfg_class):
+    env_class = Env if cfg_class is EnvCfg else RLEnv
+    env = env_class(make_cfg(2, cfg_class=cfg_class), client=FakeClient())
+    with pytest.raises(RuntimeError):
+        env.step(np.zeros((2, 2)))
+
+
+def test_envs_built_from_one_cfg_share_no_state():
+    cfg = make_cfg(2, observations=with_steps())
+    a, b = RLEnv(cfg, client=FakeClient()), RLEnv(cfg, client=FakeClient())
+    assert a.cfg is not cfg and b.cfg is not cfg
+    a.reset()
+    b.reset()
+    for _ in range(3):
+        idle(a)
+    obs, *_ = idle(b)
+    np.testing.assert_array_equal(obs["policy"], [[2], [2]])
+
+
+def noisy():
+    def jitter(x, rng):
+        return x + rng.normal(size=x.shape)
+    return ObservationCfg({"policy": ObsGroup({"health": ObsTerm(health, noise=jitter)}, noisy=True)})
+
+
+def test_noise_is_reproducible_with_the_seed():
+    env, _ = make_env(2, observations=noisy())
+    first, _ = env.reset(seed=3)
+    then, *_ = idle(env)
+    again, _ = env.reset(seed=3)
+    np.testing.assert_array_equal(again["policy"], first["policy"])
+    np.testing.assert_array_equal(idle(env)[0]["policy"], then["policy"])
+    other, _ = env.reset(seed=4)
+    assert not np.array_equal(other["policy"], first["policy"])
 
 
 def test_rl_env_uses_the_given_client():
@@ -260,7 +309,7 @@ def test_env_reset_starts_the_observations_over():
     env = Env(make_cfg(2, cfg_class=EnvCfg, observations=with_steps()), client=fake)
     env.reset()
     env.step(np.zeros((2, 2)))
-    np.testing.assert_array_equal(env.reset()["policy"], [[1], [1]])
+    np.testing.assert_array_equal(env.reset()[0]["policy"], [[1], [1]])
 
 
 # ------------------------------------------------------------------------------------------------------------ step
@@ -316,8 +365,8 @@ def test_time_out_truncates_everyone_and_resets_the_world():
     obs, _, terminated, truncated, info = idle(env)
     assert truncated.tolist() == [True, True] and not terminated.any()
     assert len(fake.resets) == 2
-    np.testing.assert_allclose(info["final_obs"]["policy"][:, 0], [30, 30])   # the last observation: tick 3 x 10
-    np.testing.assert_allclose(obs["policy"][:, 0], [0, 0])                   # the new episode's first one
+    np.testing.assert_allclose(info["final_obs"]["policy"][:, 0], [40, 40])   # the last: 10 settle ticks + 3 x 10
+    np.testing.assert_allclose(obs["policy"][:, 0], [10, 10])                 # the new episode's first: settle ticks
     assert info["active"].tolist() == [True, True]
     assert env.episode_length == 0
 

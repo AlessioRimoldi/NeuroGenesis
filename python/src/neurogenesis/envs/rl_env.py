@@ -26,10 +26,11 @@ class RLEnv(Env):
         self.active = np.ones(self.n_agents, dtype=bool)
 
     def step(self, actions):
+        self.check_reset()
         info = {}
         masked_actions = np.array(actions, dtype=np.float32)
         masked_actions[~self.active] = 0.0 
-        obs = super().step(masked_actions)
+        obs, _ = super().step(masked_actions)
         rewards = self.reward_manager.compute(self.active)
         terminated, truncated = self.termination_manager.compute()
         terminated = (terminated | self.frame.terminated) & self.active
@@ -48,7 +49,7 @@ class RLEnv(Env):
         return (obs, rewards, terminated, truncated, info)
     
     def reset(self, seed=None):
-        obs = super().reset(seed)
+        obs, _ = super().reset(seed)
         self.active = np.ones(self.n_agents, dtype=bool)
         self.reward_manager.reset()
         return obs, {"active": self.active.copy()}

@@ -55,9 +55,8 @@ _ROTATIONS = {
 }
 
 
-def game_mode(name: str) -> int:
-    """GameMode enum value for "survival", "adventure", "creative" or "spectator"."""
-    return scene_pb2.GameMode.Value(f"GAME_MODE_{name.upper()}")
+_GAME_MODES = {name: scene_pb2.GameMode.Value(f"GAME_MODE_{name.upper()}")
+               for name in ("survival", "adventure", "creative", "spectator")}
 
 
 def _lookup(table: dict, key: str, what: str) -> int:
@@ -65,6 +64,11 @@ def _lookup(table: dict, key: str, what: str) -> int:
         return table[key]
     except KeyError:
         raise ValueError(f"unknown {what} {key!r}; valid: {sorted(table)}") from None
+
+
+def game_mode(name: str) -> int:
+    """GameMode enum value for "survival", "adventure", "creative" or "spectator"."""
+    return _lookup(_GAME_MODES, name, "game mode")
 
 
 # ---------------------------------------------------------------------------------------------------------- worlds
@@ -239,7 +243,11 @@ class FoodCfg:
 @dataclass
 class SmellCfg:
     """Smell emitted by food: 3-D diffusion through the air of the region (solid blocks stop it, so walls block it
-    unless there is a way around). ``decay_length`` (blocks) sets how far it reaches and overrides ``decay``."""
+    unless there is a way around). ``decay_length`` (blocks) sets how far it reaches and overrides ``decay``.
+
+    Every number must be > 0: the server reads 0 as "use the default", so it is refused here rather than silently
+    replaced. ``decay`` must be at most 0.99 (the server's cap; a short ``decay_length`` is capped there too).
+    """
 
     diffusion: float = 0.2
     decay: float = 0.01
@@ -251,6 +259,13 @@ class SmellCfg:
     antenna_forward: float = 0.3
 
     def to_proto(self) -> scene_pb2.SmellConfig:
+        for name in ("diffusion", "decay", "emission", "prewarm_ticks", "band_height", "antenna_lateral",
+                     "antenna_forward", "decay_length"):
+            value = getattr(self, name)
+            if value is not None and value <= 0:
+                raise ValueError(f"SmellCfg.{name} must be > 0 (the server reads 0 as its default), got {value}")
+        if self.decay > 0.99:
+            raise ValueError(f"SmellCfg.decay must be at most 0.99 (the server's cap), got {self.decay}")
         return scene_pb2.SmellConfig(
             enabled=True, diffusion=self.diffusion, decay=self.decay, decay_length=self.decay_length or 0.0,
             emission=self.emission, prewarm_ticks=self.prewarm_ticks, band_height=self.band_height,

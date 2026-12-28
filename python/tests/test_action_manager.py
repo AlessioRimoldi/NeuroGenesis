@@ -3,7 +3,7 @@
 Written from the manager's contract, not from its code:
 - the policy's action is one array (N, D): D is the sum of the terms' dims, each term owns a slice, in config order;
 - the action space describes one agent: Box((D,)), bounds = each term's clip (before scale), unbounded without clip;
-- process(actions) checks the shape (ValueError otherwise), clips then scales each slice, builds one AgentAction
+- process(actions) checks the shape and that every value is finite (ValueError otherwise), clips then scales each slice, builds one AgentAction
   per agent (agent_id 0..N-1, everything else off/zero) and lets each term write its fields into them in place;
 - it keeps raw (the input, float32) and processed (after clip and scale), and never changes the caller's array;
 - term functions are func(env, a, msgs, **params) (the terms themselves are tested in test_terms.py);
@@ -146,6 +146,16 @@ def test_wrong_shape_raises(shape):
     m = manager(FakeEnv(3), move=ActTerm(nothing, dim=1), turn=ActTerm(nothing, dim=1))
     with pytest.raises(ValueError):
         m.process(np.zeros(shape))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_non_finite_actions_raise(bad):
+    """A diverged policy must not reach the server (it drops a NaN turn silently), even where a clip would hide it."""
+    m = manager(FakeEnv(3), move=ActTerm(nothing, dim=1, clip=(-1, 1)), turn=ActTerm(nothing, dim=1))
+    a = np.zeros((3, 2))
+    a[1, 0] = bad
+    with pytest.raises(ValueError):
+        m.process(a)
 
 
 def test_one_message_per_agent_in_order():

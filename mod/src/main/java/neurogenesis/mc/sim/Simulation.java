@@ -15,7 +15,10 @@ public interface Simulation {
 	/** True once a reset has happened, so steps are allowed. */
 	boolean ready();
 
-	/** Installs the actions to apply during the coming ticks of a step. */
+	/**
+	 * Installs the actions to apply during the coming ticks of a step. Throws IllegalArgumentException for a bad action
+	 * (unknown agent, non-finite camera turn) before any agent's input changes.
+	 */
 	void applyActions(Step step);
 
 	/** Called after every game tick while a session is attached. */

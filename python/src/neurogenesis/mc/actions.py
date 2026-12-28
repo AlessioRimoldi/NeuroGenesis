@@ -27,6 +27,13 @@ CLICK_MODES = {
 }
 
 
+def _lookup(table: dict, key, what: str) -> int:
+    try:
+        return table[key]
+    except KeyError:
+        raise ValueError(f"unknown {what} {key!r}; valid: {sorted(table, key=str)}") from None
+
+
 def action(
     agent_id: int,
     keys: Iterable[str] | Mapping[str, bool] = (),
@@ -59,12 +66,12 @@ def action(
         drop=drop,
         drop_stack=drop_stack,
         swap_hands=swap_hands,
-        inventory=INVENTORY[inventory],
+        inventory=_lookup(INVENTORY, inventory, "inventory action"),
         **{k: True for k in held},
     )
     for click in clicks:
         slot, button, *mode = click
-        a.clicks.add(slot=slot, button=button, mode=CLICK_MODES[mode[0] if mode else "pickup"])
+        a.clicks.add(slot=slot, button=button, mode=_lookup(CLICK_MODES, mode[0] if mode else "pickup", "click mode"))
     for recipe in recipes:
         rid, use_max = (recipe, False) if isinstance(recipe, int) else recipe
         a.recipes.add(recipe=rid, max=use_max)

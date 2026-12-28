@@ -99,20 +99,26 @@ def late(env):
     return np.full(env.n_agents, env.episode_length >= env.max_episode_length)
 
 
+def flat_health(env):
+    """One value per agent, shape (N,): each agent's observation is a 0-d array."""
+    return env.frame.health
+
+
 OBSERVATIONS = ObservationCfg({
     "policy": ObsGroup({"tick": ObsTerm(tick, clip=(0, 1e6)), "health": ObsTerm(health, clip=(0, 20))}),
     "extra": ObsGroup({"food": ObsTerm(food, clip=(0, 20))}, concatenate=False),
 })
+FLAT = ObservationCfg({"policy": ObsGroup({"health": ObsTerm(flat_health, clip=(0, 20))}, concatenate=False)})
 ACTIONS = ActionCfg({"go": ActTerm(go, clip=(-1, 1)), "turn": ActTerm(turn, clip=(-1, 1))})
 
 
-def make_rl_env(n, episode_length_s=1.5, respawn=False):
+def make_rl_env(n, episode_length_s=1.5, respawn=False, observations=OBSERVATIONS):
     """An RLEnv on the fake server; 1.5 s at decimation 10 is three steps."""
     fake = FakeClient()
     cfg = RLEnvCfg(
         host="127.0.0.1", port=UNREACHABLE, connection_timeout=0.2, decimation=10, seed=5,
         agents=[AgentCfg(f"a{i}", respawn_on_death=respawn) for i in range(n)],
-        observations=OBSERVATIONS, actions=ACTIONS,
+        observations=observations, actions=ACTIONS,
         rewards=RewardCfg({"items": RewTerm(items, 1.0)}),
         terminations=TerminationCfg({"deaths": DoneTerm(deaths), "late": DoneTerm(late, time_out=True)}),
         episode_length_s=episode_length_s,
@@ -142,6 +148,15 @@ def test_gym_passes_check_env():
     with warnings.catch_warnings():   # the checkers report most problems as warnings
         warnings.simplefilter("error")
         check_env(adapter, skip_render_check=True)   # nothing to render
+
+
+def test_gym_one_value_per_agent_terms_pass_check_env():
+    adapter, _, _ = gym(observations=FLAT)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        check_env(adapter, skip_render_check=True)
+    obs, _ = adapter.reset()
+    assert isinstance(obs["health"], np.ndarray) and obs["health"].shape == ()
 
 
 def test_gym_spaces_are_the_group_and_action_spaces():
@@ -181,11 +196,11 @@ def test_gym_time_out_returns_the_final_obs_and_reset_reuses_the_world():
         adapter.step(np.zeros(2))
     obs, _, terminated, truncated, info = adapter.step(np.zeros(2))
     assert truncated and not terminated
-    assert obs[0] == 30                      # the last observation of the episode: tick 3 x 10
+    assert obs[0] == 40                      # the last observation: 10 settle ticks + 3 steps x 10
     assert info["episode"] == {"items": 2.0}
     assert len(fake.resets) == 2             # the RLEnv already reset the world
     obs, _ = adapter.reset()
-    assert obs[0] == 0                       # the new episode's first observation
+    assert obs[0] == 10                      # the new episode's first observation: its settle ticks
     assert len(fake.resets) == 2             # without resetting the server again
     obs, _ = adapter.reset()
     assert len(fake.resets) == 3             # nothing to reuse any more
@@ -263,6 +278,15 @@ def test_pz_passes_the_parallel_api_test():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         parallel_api_test(adapter, num_cycles=20)
+
+
+def test_pz_one_value_per_agent_terms_pass_the_parallel_api_test():
+    adapter, _, _ = pz(observations=FLAT)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        parallel_api_test(adapter, num_cycles=20)
+    obs, _ = adapter.reset()
+    assert all(isinstance(o["health"], np.ndarray) and o["health"].shape == () for o in obs.values())
 
 
 def test_pz_agents_are_the_agent_names():
@@ -345,13 +369,13 @@ def test_pz_time_out_ends_everyone_with_the_final_obs():
         adapter.step({})
     obs, _, terminations, truncations, infos = adapter.step({})
     assert truncations == {"a0": True, "a1": True} and not any(terminations.values())
-    assert obs["a0"][0] == 30 and obs["a1"][0] == 30   # the final observations: tick 3 x 10
+    assert obs["a0"][0] == 40 and obs["a1"][0] == 40   # the final observations: 10 settle ticks + 3 x 10
     assert infos["a1"]["episode"] == {"items": 2.0}
     assert adapter.agents == []
     assert len(fake.resets) == 2                       # the RLEnv already reset the world
     obs, _ = adapter.reset()
     assert len(fake.resets) == 2                       # reused, not reset again
-    assert adapter.agents == ["a0", "a1"] and obs["a0"][0] == 0
+    assert adapter.agents == ["a0", "a1"] and obs["a0"][0] == 10   # the new episode's first: its settle ticks
 
 
 def test_pz_reset_resets_the_world_when_the_rl_env_did_not():

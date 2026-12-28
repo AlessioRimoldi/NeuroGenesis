@@ -21,5 +21,7 @@ message Vec3i {
 message ItemStack {
   string id = 1;     // e.g. "minecraft:bread"
   int32 count = 2;
-  int32 slot = 3;    // player inventory index (0-35 main, 36-39 armor, 40 offhand); -1 = first free
+  // Player inventory index (0-35 main with 0-8 hotbar, 36-39 armor, 40 offhand); unset or -1 = the first free slot.
+  // Optional since protocol 5: before, an unset slot read as 0 and every such item replaced the one in slot 0.
+  optional int32 slot = 3;
 }

@@ -2,6 +2,7 @@ package neurogenesis.mc.obs;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
@@ -41,14 +42,16 @@ public final class ObservationBuilder {
 			.setTruncated(truncated)
 			.setPos(Vec3d.newBuilder().setX(pos.x).setY(pos.y).setZ(pos.z))
 			.setVel(Vec3d.newBuilder().setX(vel.x).setY(vel.y).setZ(vel.z))
-			.setYaw(agent.getYRot())
+			.setYaw(Mth.wrapDegrees(agent.getYRot())) // the entity's yaw accumulates turns; report it in [-180, 180)
 			.setPitch(agent.getXRot())
 			.setOnGround(agent.onGround())
 			.setInWater(agent.isInWater())
 			.setCrouching(agent.isCrouching())
 			.setSprinting(agent.isSprinting())
 			.setUsingItem(agent.isUsingItem())
-			.setHealth(agent.getHealth())
+			// A dead agent's entity stays in the world with its health restored (see AgentPlayer.die): dead for good
+			// reads as 0, like a dead player.
+			.setHealth(agent.isTerminated() ? 0.0F : agent.getHealth())
 			.setFood(agent.getFoodData().getFoodLevel())
 			.setSaturation(agent.getFoodData().getSaturationLevel())
 			.setAir(agent.getAirSupply())

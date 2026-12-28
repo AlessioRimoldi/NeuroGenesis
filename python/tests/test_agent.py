@@ -26,10 +26,18 @@ def test_every_field():
     ).to_proto()
     assert (a.spawn_pos.x, a.spawn_pos.y, a.spawn_pos.z) == (1.5, 64, 2.5) and a.on_surface
     assert (a.spawn_yaw, a.health, a.food) == (90, 4, 6)
-    assert [(s.id, s.count, s.slot) for s in a.inventory] == [("minecraft:apple", 2, -1), ("minecraft:oak_log", 1, 8)]
+    assert [(s.id, s.count) for s in a.inventory] == [("minecraft:apple", 2), ("minecraft:oak_log", 1)]
+    assert not a.inventory[0].HasField("slot")            # unset: the first free slot
+    assert a.inventory[1].HasField("slot") and a.inventory[1].slot == 8
     assert a.respawn_on_death
     assert a.game_mode == scene_pb2.GAME_MODE_ADVENTURE
     assert a.recipes == scene_pb2.RECIPES_VANILLA
+
+
+def test_slot_0_is_sent():
+    """Slot 0 (the first hotbar slot) is a real slot, not 'unset'."""
+    a = AgentCfg("worm", inventory=[("minecraft:apple", 1, 0)]).to_proto()
+    assert a.inventory[0].HasField("slot") and a.inventory[0].slot == 0
 
 
 def test_zero_values_are_sent():

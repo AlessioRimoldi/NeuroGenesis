@@ -27,10 +27,8 @@ dev-server:
 
 up: mod
 	$(COMPOSE) up -d
-	@echo "Waiting for the control port..."
-	@python3 -c "import socket, time; d = time.time() + 300; \
-		exec('while True:\n try:\n  socket.create_connection((\"127.0.0.1\", 25570), 2).close(); break\n except OSError:\n  assert time.time() < d, \"timed out\"; time.sleep(1)')" \
-		&& echo "Server ready."
+	@echo "Waiting for the server..."
+	@python3 scripts/wait_for_server.py
 
 down:
 	$(COMPOSE) down
@@ -52,7 +50,7 @@ bench:
 	$(PY) scripts/bench_steps.py
 
 watch:
-	$(PY) scripts/watch.py --agents 3
+	$(PY) scripts/worm_env.py --agents 3 --tps 20
 
 clean:
 	cd mod && ./gradlew clean

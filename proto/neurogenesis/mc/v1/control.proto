@@ -11,7 +11,8 @@ option java_multiple_files = true;
 
 // Wire format: each message is a 4-byte big-endian length followed by the
 // serialized Request (client -> server) or Response (server -> client).
-// Strictly one Response per Request, in order.
+// One Response per Request. Send one request at a time and wait for its answer: a request sent while another is
+// still running is rejected at once with BAD_REQUEST, and that error can arrive before the running request's answer.
 
 message Request {
   uint64 request_id = 1;
@@ -75,8 +76,8 @@ message Reset {
   uint64 seed = 1;               // episode randomness: spawns, food, random assets (not terrain; see GeneratedScene.seed)
   SceneConfig scene = 7;         // default: an arena with default settings
   repeated AgentConfig agents = 3;
-  uint32 settle_ticks = 4;       // ticks simulated after setup before the first observation (default 5)
-  uint32 max_episode_ticks = 5;  // 0 = unlimited
+  uint32 settle_ticks = 4;       // ticks simulated after setup before the first observation (0 = none)
+  uint32 max_episode_ticks = 5;  // 0 = unlimited; counted like StepResult.episode_tick (settle ticks included)
   ObsConfig obs = 6;
 }
 
@@ -86,13 +87,15 @@ message ObsConfig {
 }
 
 message Step {
-  uint32 ticks = 1;              // game ticks to simulate (>= 1)
-  repeated AgentAction actions = 2;  // agents without an entry release all keys
+  uint32 ticks = 1;              // game ticks to simulate; 0 is run as 1
+  // Agents without an entry release all keys. A bad action (unknown agent_id, non-finite camera turn) rejects the
+  // whole step with BAD_REQUEST before any agent's input changes.
+  repeated AgentAction actions = 2;
 }
 
 message StepResult {
   int64 tick = 1;                // server tick counter after the step
-  uint32 episode_tick = 2;
+  uint32 episode_tick = 2;       // ticks since the reset began, settle ticks included (a reset's result: settle_ticks)
   repeated AgentObs obs = 3;
   uint64 server_step_us = 4;     // wall time spent on the server for this request
   EpisodeInfo episode = 5;       // only in the result of a Reset
@@ -124,6 +127,7 @@ message Error {
     NOT_READY = 2;           // e.g. Step before Reset
     PROTOCOL_MISMATCH = 3;
     INTERNAL = 4;
+    BUSY = 5;                // another client is connected: the server serves one client at a time
   }
   Code code = 1;
   string message = 2;

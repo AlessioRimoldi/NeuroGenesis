@@ -72,6 +72,14 @@ def test_camera_turn_total_is_exact(client, ticks):
     assert o.pitch == pytest.approx(-20.0, abs=1e-3)
 
 
+def test_yaw_is_wrapped_to_plus_minus_180(client):
+    """The observed yaw stays in [-180, 180) however far the agent turns (it does not accumulate turns)."""
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=170)])
+    for _ in range(4):
+        o = client.step([action(0, camera=(200.0, 0.0))], ticks=10).obs[0]
+    assert o.yaw == pytest.approx(-110.0, abs=1e-3)   # 170 + 800 = 970 = -110 + 3 x 360
+
+
 def _turn_while_walking(client, steps):
     """Walks forward from yaw 0 (facing +Z) through steps of (dyaw, ticks); returns (dx, dz, final yaw)."""
     client.reset(seed=1, scene=SceneCfg(world=ArenaCfg(size=(32, 32))), agents=[agent("a", pos=CENTER, yaw=0)])
@@ -145,6 +153,23 @@ def test_fall_death_is_terminal(client):
     assert _events(r.obs[0], "DEATH")
     r = client.step(ticks=1)
     assert r.obs[0].terminated and not r.obs[0].alive
+    assert r.obs[0].health == 0   # dead for good reads as dead (the entity itself stays, as a spectator)
+
+
+def test_items_without_a_slot_go_to_free_slots(client):
+    """A raw AgentConfig whose ItemStacks leave slot unset (as any proto3 client would): nothing is overwritten."""
+    from neurogenesis.mc.v1 import common_pb2, scene_pb2
+
+    cfg = scene_pb2.AgentConfig(name="a", inventory=[   # in order: the stick takes slot 0, the others the next free
+        common_pb2.ItemStack(id="minecraft:stick", count=1, slot=0),
+        common_pb2.ItemStack(id="minecraft:apple", count=2),
+        common_pb2.ItemStack(id="minecraft:bread", count=3),
+    ])
+    r = client.reset(seed=1, scene=SceneCfg(), agents=[cfg], settle_ticks=1)
+    vocab = list(client.spec.item_vocab)
+    held = {vocab[i]: c for i, c in zip(r.obs[0].inv_item, r.obs[0].inv_count) if i}
+    assert held == {"minecraft:apple": 2, "minecraft:bread": 3, "minecraft:stick": 1}
+    assert vocab[r.obs[0].inv_item[0]] == "minecraft:stick"
 
 
 def test_respawn_on_death(client):
@@ -189,3 +214,102 @@ def test_follow_smell_to_food(client):
         if _events(r.obs[0], "PICKED_UP"):
             break
     assert _events(r.obs[0], "PICKED_UP"), "agent never reached the food"
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_respawn_keeps_away_from_the_other_agents(client, seed):
+    """In a 3 x 3 arena with agents in two opposite corners, only two spots are 1.5 blocks from both of them."""
+    others = [agent("b", pos=(0.5, 64, 0.5)), agent("c", pos=(2.5, 64, 2.5))]
+    faller = agent("a", pos=(1.5, 90, 1.5), health=1, respawn_on_death=True)
+    client.reset(seed=seed, scene=SceneCfg(world=ArenaCfg(size=(3, 3))), agents=[faller, *others], settle_ticks=1)
+    for _ in range(80):
+        r = client.step(ticks=1)
+        if _events(r.obs[0], "DEATH"):
+            break
+    assert _events(r.obs[0], "DEATH"), "the faller did not die"
+    a = r.obs[0].pos
+    for o in r.obs[1:]:
+        assert math.dist((a.x, a.z), (o.pos.x, o.pos.z)) >= 1.5, (seed, (a.x, a.z), (o.pos.x, o.pos.z))
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_non_finite_camera_turns_are_rejected(client, bad):
+    from neurogenesis.mc import McError
+    from neurogenesis.mc.v1 import action_pb2, control_pb2
+
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0)])
+    with pytest.raises(McError) as err:
+        client.step([action_pb2.AgentAction(agent_id=0, camera_dyaw=bad)])
+    assert err.value.code == control_pb2.Error.BAD_REQUEST
+    assert client.step(ticks=1).obs[0].yaw == 0
+
+
+def test_a_bad_action_is_rejected_before_any_agent_gets_its_input(client):
+    """Every action is checked before any is applied: agent 0 does not walk off when agent 5 does not exist."""
+    from neurogenesis.mc import McError
+    from neurogenesis.mc.v1 import control_pb2
+
+    r = client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0)])
+    z0 = r.obs[0].pos.z
+    with pytest.raises(McError) as err:
+        client.step([action(0, ["forward"]), action(5, ["forward"])], ticks=10)
+    assert err.value.code == control_pb2.Error.BAD_REQUEST
+    assert client.step(ticks=10).obs[0].pos.z == pytest.approx(z0, abs=1e-6)
+
+
+# ------------------------------------------------------------------------------------------ one-shot actions (review)
+
+
+def _count_in(obs, vocab, item, slot=None):
+    i = _id(vocab, item)
+    slots = range(len(obs.inv_item)) if slot is None else [slot]
+    return sum(obs.inv_count[s] for s in slots if obs.inv_item[s] == i)
+
+
+def test_drop_one_and_drop_stack(client, rcon):
+    vocab = client.spec.item_vocab
+    r = client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, yaw=0, inventory=[("minecraft:apple", 5, 0)])])
+    level = r.episode.level
+    r = client.step([action(0, drop=True)], ticks=1)
+    assert _count_in(r.obs[0], vocab, "minecraft:apple", slot=0) == 4
+    r = client.step([action(0, drop_stack=True)], ticks=1)
+    assert _count_in(r.obs[0], vocab, "minecraft:apple") == 0
+    dropped = rcon.command(f"execute in {level} as @e[type=minecraft:item,x=0,y=0,z=0,distance=..100000] "
+                           "run data get entity @s Item.count")
+    assert sorted(int(n) for n in __import__("re").findall(r"entity data: (\d+)", dropped)) == [1, 4]
+
+
+def test_swap_hands(client):
+    vocab = client.spec.item_vocab
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:apple", 3, 0)])])
+    o = client.step([action(0, swap_hands=True)], ticks=1).obs[0]
+    assert _count_in(o, vocab, "minecraft:apple", slot=0) == 0
+    assert _count_in(o, vocab, "minecraft:apple", slot=40) == 3   # 40 = offhand
+
+
+def test_an_attack_reports_the_damage_dealt_and_the_target_type(client):
+    client.reset(seed=1, scene=SceneCfg(),
+                 agents=[agent("a", pos=(16.5, 64, 15.0), yaw=0), agent("b", pos=(16.5, 64, 17.0), yaw=180)])
+    client.step(ticks=5)
+    r = client.step([action(0, ["attack"])], ticks=1)
+    attacked = _events(r.obs[0], "ATTACKED")
+    taken = _events(r.obs[1], "DAMAGE")
+    assert len(attacked) == 1 and len(taken) == 1
+    assert attacked[0].amount > 0 and attacked[0].amount == pytest.approx(taken[0].amount)
+    assert attacked[0].item_id == _id(client.spec.entity_vocab, "minecraft:player")
+
+
+# ------------------------------------------------------------------------------------------------- /ng watch (review)
+
+
+def test_ng_watch(client, rcon):
+    """Run as an agent (a player): /ng watch <agent> moves it to that agent, /ng watch above the region's centre."""
+    r = client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=(4.5, 64, 4.5)), agent("b", pos=(28.5, 64, 20.5))])
+    assert "Watching b" in rcon.command("execute as a run ng watch b")
+    o = client.step(ticks=1).obs
+    assert (o[0].pos.x, o[0].pos.z) == pytest.approx((o[1].pos.x, o[1].pos.z), abs=0.5)
+    assert "Watching" in rcon.command("execute as a run ng watch")
+    a = client.step(ticks=1).obs[0]
+    assert (a.pos.x, a.pos.z) == pytest.approx((16.5, 16.5), abs=0.5) and a.pos.y > 70
+    assert "No agent named nobody" in rcon.command("execute as a run ng watch nobody")
+    assert "player" in rcon.command("ng watch").lower()   # the console is not a player

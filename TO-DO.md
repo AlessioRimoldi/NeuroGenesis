@@ -25,7 +25,7 @@ Milestones of NeuroGenesis. Done items are ticked; the current one is marked **(
 
 ### Tooling for watching ✅
 - [x] `/ng status` and `/ng pace` (also `NG_PACE`)
-- [x] `scripts/watch.py` / `make watch`
+- [x] `make watch` (since the review: `scripts/worm_env.py --tps 20`, the steering worm with the touch reflex)
 
 ### M1.6: Scenes (world-agnostic episodes) ✅
 - [x] `SceneConfig` replaces `ArenaConfig` (protocol 3): arena or seeded generated world, region, rules, default game
@@ -72,9 +72,15 @@ algorithm-agnostic.
 - [ ] Event manager (randomisation edits `SceneCfg`/`AgentCfg` before each reset)
 - [ ] Worm task as a full `RLEnvCfg`: scene, agents, observations, actions, food reward, hunger, episode limits; a
       touch or speed observation, so a learned worm can find the same way out of walls
-- [ ] Gymnasium (single agent) and PettingZoo `ParallelEnv` adapters on the RLEnv; `check_env` **(next)**
+- [x] Gymnasium (single agent) and PettingZoo `ParallelEnv` adapters on the RLEnv (`envs/adapters.py`): no double
+      reset after an auto-reset, agents that ended leave PettingZoo for good; `check_env` and `parallel_api_test` pass,
+      on the fake and on the server; `reset(seed=s)` restarts the seed sequence (s, s+1, ...); tests first
+- [x] `ObservationManager.reset(agents)`: terms or noise with state (objects with `reset`) start over at every reset
+      and, per agent, when its trajectory ends
+- [x] Code review (env layer, Python client, protocol, mod, tests and scripts): fixes tested first; open findings are
+      in the backlog marked "(review)"; protocol 5
 - [ ] Learner interface and our own training loop: TD actor-critic first, PPO as a baseline; compare with the
-      hand-coded worm
+      hand-coded worm **(next)**
 - [ ] Watch the trained policy with `make watch`-style pacing
 
 ### M2: Vision
@@ -107,15 +113,23 @@ algorithm-agnostic.
 | 5 | Speaking | Humans: language, shared knowledge | A language channel between agents (e.g. chat) |
 
 ## Backlog
-- [ ] Step with an unknown `agent_id`: validate all ids before applying any (today earlier agents already got their keys,
-      and the error is `INTERNAL`, not `BAD_REQUEST`; `EpisodeManager.applyActions`)
-- [ ] `ATTACKED` event: send the target entity type in `item_id` as `observation.proto` says (today always 0)
+- [x] Step with an unknown `agent_id`: every action is validated before any is applied, `BAD_REQUEST` (review)
+- [ ] Spear attacks (`PIERCING_WEAPON`) are not emulated by `ClientEmulator` (marked TODO there): holding a spear,
+      `attack` does nothing (review)
+- [x] `ATTACKED` event: the target entity type in `item_id`, as `observation.proto` says (review)
 - [ ] Food positions in the observation or `EpisodeInfo` (privileged critic input, distance-shaped rewards)
-- [ ] Code review once the managers are complete: the env layer, then the mod line by line (so far only the parts
-      the env layer touches were reviewed)
-- [ ] Stray item entities survive resets: `worm_env.py` found 3 apples in the arena level that the scene did not
-      place (two outside the 24 × 24 arena at y 70, one floating above it at y 71); probably left by earlier sessions
-      or the server tests. They are not smell sources (only the spawner's own food is), but they should be cleared
+- [x] Stray item entities survive resets: a false alarm (review). The arena level has none; `execute in <level> ... @e[...]`
+      without a position argument selects entities in every level, so the count included a generated scene's food in its
+      own level. Count entities of one level with a position argument, e.g. `@e[x=0,y=0,z=0,distance=..100000]`
+- [x] Entities inactive after terrain generation (review): a new base's chunks reach the entity system a moment after
+      they are generated, and lockstep outran that, so for ~1 s of wall time the first episode's entities were hidden
+      (food not picked up, selectors found nothing) and the base snapshot missed them (entity counts drifted across
+      resets). `SceneManager` now waits until every chunk is entity-ticking with its entities loaded, like vanilla's
+      `waitForEntities`; `test_food_can_be_picked_up_in_the_first_episode_of_new_terrain`
+- [ ] Restores are not fully repeatable where blocks keep moving (review): in ocean terrain the falling sand/gravel and
+      dropped kelp differ from reset to reset (falling sand 20, 33, 30, 33; kelp 0, 4, 0, 4), while land terrain gives
+      the same 42 entities every time. Suspected: block and fluid ticks scheduled during the episode survive the
+      restore (`RegionSnapshot.restore` rewrites blocks without clearing the level's scheduled ticks)
 - [ ] An agent ended by a term other than death waits, inactive, for the world reset: respawning one agent on request
       needs a server feature (e.g. a per-agent reset in `Step`)
 - [ ] Smell at the region edge: positions within half a block of the edge read the edge cell (the sample is clamped

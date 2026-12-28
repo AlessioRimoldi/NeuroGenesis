@@ -10,7 +10,7 @@ def row(obs, i):
     """Agent i's observation, copied; dict groups (and dicts of groups) keep their keys."""
     if isinstance(obs, dict):
         return {key: row(value, i) for key, value in obs.items()}
-    return obs[i].copy()
+    return np.array(obs[i], copy=True)  # an array even for one value per agent (obs[i] alone is a numpy scalar)
 
 
 class GymnasiumAdapter(gymnasium.Env):

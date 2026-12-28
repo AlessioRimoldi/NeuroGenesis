@@ -56,7 +56,7 @@ def test_recipe_vocab(book):
 def test_recipe_book_in_inventory_grid(client, book):
     spec = client.spec
     client.reset(seed=1, scene=SceneCfg(), agents=[agent("a", pos=CENTER, inventory=[("minecraft:oak_log", 3, 0)])])
-    r = client.step([craft(0, book.find("minecraft:oak_planks"), all=True)])
+    r = client.step([craft(0, book.find("minecraft:oak_planks"), max_sets=True)])
     planks = list(spec.item_vocab).index("minecraft:oak_planks")
     assert _event_total(r.obs[0], "CRAFTED", planks) == 12
     assert _count(spec, r.obs[0], "minecraft:oak_planks") == 12 and _count(spec, r.obs[0], "minecraft:oak_log") == 0

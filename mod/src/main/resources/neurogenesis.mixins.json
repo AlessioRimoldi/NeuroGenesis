@@ -10,6 +10,8 @@
 		"MinecraftServerMixin",
 		"PlayerKnockbackMixin",
 		"ServerGamePacketListenerImplMixin",
+		"ServerLevelAccessor",
+		"ServerLevelMixin",
 		"StructureGenerationMixin",
 		"StructureManagerMixin"
 	],

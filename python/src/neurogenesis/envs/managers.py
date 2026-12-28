@@ -59,7 +59,7 @@ class ObservationManager:
                 out = term.func(self.env, **term.params)
                 out = np.array(out, dtype=np.float32)
                 if group.noisy and term.noise:
-                    out = term.noise(out)
+                    out = term.noise(out, self.env.rng)
                     out = np.array(out, dtype=np.float32)
                 if term.clip is not None:
                     np.clip(out, *term.clip, out = out)
@@ -127,6 +127,9 @@ class ActionManager:
         self.processed = self.raw.copy()
         if self.raw.shape != (self.env.n_agents, self.dim):
             raise ValueError(f"Wrong action dimensions (n_agents, dim) expected: {(self.env.n_agents, self.dim)}, received: {self.raw.shape}")
+        if not np.isfinite(self.raw).all():
+            # the server would drop a NaN turn silently: a diverged policy must not look like an idle agent
+            raise ValueError(f"Actions must be finite, received NaN or inf for agents {np.flatnonzero(~np.isfinite(self.raw).all(axis=1)).tolist()}")
         msgs = []
         for i in range(self.env.n_agents):
             msgs.append(AgentAction(agent_id=i))
@@ -167,7 +170,7 @@ class RewardManager:
                 raise ValueError(f"Received reward shape {out.shape}, expected {(self.env.n_agents,)}")
             dt = self.env.step_dt if term.rate else 1.0
             reward = out*term.weight*dt
-            masked_rewards = np.multiply(reward, active)
+            masked_rewards = np.where(active, reward, 0.0).astype(np.float32)  # not reward*active: NaN*0 is NaN
             self.step_reward[term_name] = masked_rewards
             self.episode_sums[term_name] += masked_rewards
             r += masked_rewards   

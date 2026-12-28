@@ -38,7 +38,8 @@ class AgentCfg:
 
     ``name``: unique, 1-16 characters of [A-Za-z0-9_]. ``pos``: (x, y, z) spawn point, default a random standable
     spot in the region (at least 1.5 blocks from other agents). ``yaw``: default random. ``health`` (default 20) and
-    ``food`` (hunger bar, 0-20, default 20). ``inventory``: :data:`Item` entries. ``respawn_on_death``: False makes
+    ``food`` (hunger bar, 0-20, default 20). ``inventory``: :data:`Item` entries. ``respawn_on_death``: True respawns
+    the agent at once at a random standable spot in the region (random yaw, full health, empty inventory); False makes
     death terminal until the next reset. ``game_mode``: default the scene's. ``recipes``: ``"all"`` unlocks every recipe
     each episode, ``"vanilla"`` none at start (unlocked by vanilla advancements as ingredients are obtained).
     """
@@ -75,7 +76,9 @@ class AgentCfg:
             cfg.game_mode = game_mode(self.game_mode)
         for item in self.inventory:
             item_id, count, *slot = item
-            cfg.inventory.add(id=item_id, count=count, slot=slot[0] if slot else -1)
+            stack = cfg.inventory.add(id=item_id, count=count)
+            if slot:   # unset: the first free slot (slot 0 is a real slot, so it is always sent when given)
+                stack.slot = slot[0]
         return cfg
 
 

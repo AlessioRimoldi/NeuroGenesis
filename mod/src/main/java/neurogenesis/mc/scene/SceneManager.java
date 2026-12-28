@@ -2,6 +2,7 @@ package neurogenesis.mc.scene;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -18,6 +19,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import org.jspecify.annotations.Nullable;
 import xyz.nucleoid.fantasy.Fantasy;
@@ -26,21 +28,28 @@ import xyz.nucleoid.fantasy.RuntimeLevelHandle;
 import xyz.nucleoid.fantasy.util.VoidChunkGenerator;
 
 import neurogenesis.mc.NeuroGenesisMod;
+import neurogenesis.mc.mixin.ServerLevelAccessor;
 import neurogenesis.mc.proto.v1.Dimension;
 
 /**
  * Owns the levels scenes run in (Fantasy runtime levels, deleted when the server stops): one void level for arenas,
  * and the most recent generated level. A scene's base is built or generated once, snapshotted, and restored from the
- * snapshot on later resets with the same base. All methods run on the server thread.
+ * snapshot on later resets with the same base. Only the current scene's level is simulated: the other one is
+ * <em>parked</em> (kept loaded for a fast switch back, but not ticked; see ServerLevelMixin), and so are both while no
+ * Python client is attached. All methods run on the server thread.
  */
 public final class SceneManager {
 	public static final String NAMESPACE = NeuroGenesisMod.MOD_ID;
 	/** Chunks around the play area that are kept loaded and restored too (things spill over the border). */
 	private static final int MARGIN_CHUNKS = 1;
+	/** Longest wait for new chunks to become entity-ticking before the base is snapshotted anyway (with a warning). */
+	private static final long ENTITY_WAIT_NANOS = 30_000_000_000L;
 	private static final ResourceKey<DimensionType> END_WITHOUT_DRAGON =
 		ResourceKey.create(Registries.DIMENSION_TYPE, Identifier.fromNamespaceAndPath(NAMESPACE, "the_end"));
-	/** Per-level structure generation (read on chunk worker threads, see ChunkStatusTasksMixin). */
+	/** Per-level structure generation (read on chunk worker threads, see StructureGenerationMixin). */
 	private static final Map<ResourceKey<Level>, Boolean> STRUCTURES = new ConcurrentHashMap<>();
+	/** Scene levels that are kept but not simulated (read by ServerLevelMixin). */
+	private static final Set<ResourceKey<Level>> PARKED = ConcurrentHashMap.newKeySet();
 
 	private final MinecraftServer server;
 	private final ArenaBuilder arenaBuilder = new ArenaBuilder();
@@ -72,8 +81,12 @@ public final class SceneManager {
 		}
 	}
 
-	/** The scene an episode runs in after {@link #prepare}. */
-	public record Prepared(ServerLevel level, Region region, Dimension dimension, long terrainSeed, boolean rebuilt) {
+	/**
+	 * The scene an episode runs in after {@link #prepare}. {@code restorable}: the blocks the next reset restores;
+	 * assets are kept inside it, so nothing they place outlives the episode.
+	 */
+	public record Prepared(ServerLevel level, Region region, Dimension dimension, long terrainSeed, boolean rebuilt,
+						   BoundingBox restorable) {
 	}
 
 	public SceneManager(MinecraftServer server) {
@@ -86,6 +99,20 @@ public final class SceneManager {
 		return enabled != null ? enabled : serverDefault;
 	}
 
+	/** True for a scene level that is kept but must not be simulated (any thread). */
+	public static boolean isParked(ServerLevel level) {
+		return PARKED.contains(level.dimension());
+	}
+
+	/** Stops simulating every scene level (e.g. when the Python client leaves); the next prepare resumes its own. */
+	public void parkAll() {
+		for (Slot slot : new Slot[]{arena, generated}) {
+			if (slot != null) {
+				PARKED.add(slot.level.dimension());
+			}
+		}
+	}
+
 	public @Nullable ServerLevel level() {
 		return current != null ? current.level : null;
 	}
@@ -96,6 +123,12 @@ public final class SceneManager {
 	 */
 	public Prepared prepare(SceneSpec spec) {
 		Slot slot = spec.isArena() ? arenaSlot() : generatedSlot(Objects.requireNonNull(spec.generated()));
+		PARKED.remove(slot.level.dimension());
+		for (Slot other : new Slot[]{arena, generated}) {
+			if (other != null && other != slot) {
+				PARKED.add(other.level.dimension()); // kept for a fast switch back, not simulated meanwhile
+			}
+		}
 		Object baseKey = spec.isArena() ? spec.arena() : spec.region();
 		boolean rebuilt;
 		if (slot.snapshot != null && slot.baseKey != null && slot.baseKey.equals(baseKey)) {
@@ -124,7 +157,8 @@ public final class SceneManager {
 			border.setSize(spec.region().borderSize());
 		}
 		current = slot;
-		return new Prepared(slot.level, spec.region(), slot.dimension, slot.terrainSeed, rebuilt);
+		return new Prepared(slot.level, spec.region(), slot.dimension, slot.terrainSeed, rebuilt,
+			Objects.requireNonNull(slot.snapshot).bounds());
 	}
 
 	/** Every block change in any level (server thread): marks snapshot sections dirty. */
@@ -163,6 +197,7 @@ public final class SceneManager {
 				current = null;
 			}
 			STRUCTURES.remove(generated.level.dimension());
+			PARKED.remove(generated.level.dimension());
 			generated.handle.delete();
 			generated = null;
 		}
@@ -197,7 +232,10 @@ public final class SceneManager {
 		return new Slot(handle, config, dimension, seed, key);
 	}
 
-	/** Loads (generating if needed) and keeps loaded exactly these chunks of the slot's level. */
+	/**
+	 * Loads (generating if needed) and keeps loaded exactly these chunks of the slot's level, and returns once all of
+	 * them are entity-ticking with their entities loaded.
+	 */
 	private static void keepLoaded(Slot slot, int[] c) {
 		var chunks = slot.level.getChunkSource();
 		LongSet wanted = new LongOpenHashSet();
@@ -221,6 +259,35 @@ public final class SceneManager {
 		for (long pos : wanted) {
 			ChunkPos cp = ChunkPos.unpack(pos);
 			slot.level.getChunk(cp.x(), cp.z());
+		}
+		awaitEntities(slot.level, wanted);
+	}
+
+	/**
+	 * getChunk returns once a chunk is generated, but the chunk reaches the entity system (entity-ticking status, its
+	 * stored entities loaded) only later, through tasks that lockstep's back-to-back ticks would outrun: until then
+	 * its entities are hidden (not picked up, not found by lookups) and a snapshot would miss them. Waits for that like
+	 * vanilla's ServerLevel.waitForEntities, running the server's tasks meanwhile; no level ticks during the wait, so
+	 * the finished entity loads are taken in here (the level's tick would do it otherwise).
+	 */
+	private static void awaitEntities(ServerLevel level, LongSet chunks) {
+		long deadline = System.nanoTime() + ENTITY_WAIT_NANOS;
+		var entities = ((ServerLevelAccessor) level).ng$entityManager();
+		level.getServer().managedBlock(() -> {
+			entities.processPendingLoads();
+			for (long pos : chunks) {
+				if (!level.areEntitiesActuallyLoadedAndTicking(ChunkPos.unpack(pos))) {
+					return System.nanoTime() > deadline;
+				}
+			}
+			return true;
+		});
+		for (long pos : chunks) {
+			if (!level.areEntitiesActuallyLoadedAndTicking(ChunkPos.unpack(pos))) {
+				NeuroGenesisMod.LOGGER.warn("Scene chunks of {} not entity-ticking after {} s; going on anyway",
+					level.dimension().identifier(), ENTITY_WAIT_NANOS / 1_000_000_000L);
+				return;
+			}
 		}
 	}
 

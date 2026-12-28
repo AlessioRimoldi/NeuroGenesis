@@ -19,6 +19,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -86,6 +87,12 @@ public final class RegionSnapshot {
 
 	public ServerLevel level() {
 		return level;
+	}
+
+	/** The blocks this snapshot restores: its chunks over the full height of the level. */
+	public BoundingBox bounds() {
+		return new BoundingBox(minChunkX << 4, level.getMinY(), minChunkZ << 4,
+			((maxChunkX + 1) << 4) - 1, level.getMaxY(), ((maxChunkZ + 1) << 4) - 1);
 	}
 
 	public boolean covers(int chunkX, int chunkZ) {

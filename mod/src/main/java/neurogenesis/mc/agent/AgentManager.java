@@ -148,7 +148,7 @@ public final class AgentManager {
 			Item item = BuiltInRegistries.ITEM.getOptional(Identifier.parse(stack.getId()))
 				.orElseThrow(() -> new IllegalArgumentException("unknown item " + stack.getId()));
 			ItemStack itemStack = new ItemStack(item, Math.max(1, stack.getCount()));
-			if (stack.getSlot() >= 0 && stack.getSlot() < inventory.getContainerSize()) {
+			if (stack.hasSlot() && stack.getSlot() >= 0 && stack.getSlot() < inventory.getContainerSize()) {
 				inventory.setItem(stack.getSlot(), itemStack);
 			} else {
 				inventory.add(itemStack);

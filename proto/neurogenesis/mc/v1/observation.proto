@@ -19,14 +19,14 @@ message AgentObs {
   // Body.
   Vec3d pos = 6;                // feet position
   Vec3d vel = 7;                // blocks per tick
-  float yaw = 8;
-  float pitch = 9;
+  float yaw = 8;                // degrees in [-180, 180); 0 faces +Z (south), increasing clockwise seen from above
+  float pitch = 9;              // degrees in [-90, 90]; positive looks down
   bool on_ground = 10;
   bool in_water = 11;
   bool crouching = 12;
   bool sprinting = 13;
   bool using_item = 14;
-  float health = 15;
+  float health = 15;            // 0 when terminated
   int32 food = 16;
   float saturation = 17;
   int32 air = 18;
@@ -48,7 +48,7 @@ message AgentObs {
 
 message ContainerView {
   bool open = 1;
-  int32 menu_type = 2;          // menu registry id, -1 = player inventory screen
+  int32 menu_type = 2;          // menu registry id; -1 = the player inventory screen, or no screen open (see open)
   repeated int32 slot_item = 3 [packed = true];
   repeated int32 slot_count = 4 [packed = true];
   int32 carried_item = 5;       // item on the cursor
@@ -70,6 +70,8 @@ message Crosshair {
   float distance = 7;
 }
 
+// Smell at the two antennas (SceneConfig.smell): the field's concentration there, interpolated between block centres,
+// in units proportional to SmellConfig.emission; higher closer to food, 0 without smell or where none reaches.
 message Smell {
   float left = 1;
   float right = 2;

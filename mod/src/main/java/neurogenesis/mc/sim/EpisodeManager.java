@@ -12,6 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -154,7 +155,7 @@ public final class EpisodeManager implements Simulation {
 					config.getSpawnPos().getZ(), config.getOnSurface()));
 			}
 		}
-		int[] assetCounts = placeAssets(level, newSpec, explicitSpawns);
+		int[] assetCounts = placeAssets(level, newSpec, explicitSpawns, prepared.restorable());
 
 		List<Vec3> spawns = new ArrayList<>();
 		List<Float> yaws = new ArrayList<>();
@@ -196,6 +197,14 @@ public final class EpisodeManager implements Simulation {
 
 	@Override
 	public void applyActions(Step step) {
+		// Check every action before applying any, so a bad step leaves every agent's input as it was.
+		for (AgentAction action : step.getActionsList()) {
+			agents.get(action.getAgentId()); // unknown agent_id: IllegalArgumentException
+			if (!Float.isFinite(action.getCameraDyaw()) || !Float.isFinite(action.getCameraDpitch())) {
+				throw new IllegalArgumentException("agent " + action.getAgentId() + ": camera turn must be finite, got ("
+					+ action.getCameraDyaw() + ", " + action.getCameraDpitch() + ")");
+			}
+		}
 		Set<Integer> mentioned = new HashSet<>();
 		int ticks = Math.max(1, step.getTicks());   // as many as Lockstep runs for this step
 		for (AgentAction action : step.getActionsList()) {
@@ -222,7 +231,13 @@ public final class EpisodeManager implements Simulation {
 		for (AgentPlayer agent : agents.agents()) {
 			if (agent.consumeDeath()) {
 				if (agent.respawnOnDeath()) {
-					agents.respawn(agent, randomSpawn(level, scene.region(), List.of(), List.of()),
+					List<Vec3> others = new ArrayList<>();   // keep 1.5 blocks from the agents still in the episode
+					for (AgentPlayer other : agents.agents()) {
+						if (other != agent && !other.isTerminated()) {
+							others.add(other.position());
+						}
+					}
+					agents.respawn(agent, randomSpawn(level, scene.region(), others, List.of()),
 						(float) (rng.nextDouble() * 360.0 - 180.0));
 				} else {
 					agent.markTerminated();
@@ -254,6 +269,8 @@ public final class EpisodeManager implements Simulation {
 	@Override
 	public void detach() {
 		agents.removeAll();
+		scenes.restoreCurrent(); // nothing of the last episode lingers (food, changed blocks)
+		scenes.parkAll();        // and no scene level is simulated until the next reset
 		ready = false;
 		episodeTick = 0;
 	}
@@ -283,14 +300,14 @@ public final class EpisodeManager implements Simulation {
 	}
 
 	/** Places the scene's assets; returns {placed, failed}. */
-	private int[] placeAssets(ServerLevel level, SceneSpec s, List<Vec3> spawns) {
+	private int[] placeAssets(ServerLevel level, SceneSpec s, List<Vec3> spawns, BoundingBox limit) {
 		int placed = 0, failed = 0;
 		List<Vec3> taken = new ArrayList<>(spawns);
 		for (Asset asset : s.assets()) {
 			var where = asset.getPlacement();
 			if (where.hasAt()) {
 				Vec3 p = placement(level, s.region(), where.getAt().getX(), where.getAt().getY(), where.getAt().getZ(), where.getOnSurface());
-				if (AssetPlacer.place(level, asset, BlockPos.containing(p), rng.nextLong())) {
+				if (AssetPlacer.place(level, asset, BlockPos.containing(p), rng.nextLong(), limit)) {
 					placed++;
 				} else {
 					failed++;
@@ -300,7 +317,7 @@ public final class EpisodeManager implements Simulation {
 			int count = where.getCount() > 0 ? (int) where.getCount() : 1;
 			for (int i = 0; i < count; i++) {
 				Vec3 p = SpawnFinder.randomSpot(level, s.region(), rng, taken, where.getMinDist(), 500);
-				if (p != null && AssetPlacer.place(level, asset, BlockPos.containing(p), rng.nextLong())) {
+				if (p != null && AssetPlacer.place(level, asset, BlockPos.containing(p), rng.nextLong(), limit)) {
 					taken.add(p);
 					placed++;
 				} else {

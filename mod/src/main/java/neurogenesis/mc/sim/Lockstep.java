@@ -177,12 +177,12 @@ public final class Lockstep {
 	}
 
 	private void handle(Request request) {
-		requestStartNanos = Util.getNanos();
 		long id = request.getRequestId();
 		if (pending != null) {
 			sendError(id, Error.Code.BAD_REQUEST, "previous request still in progress");
-			return;
+			return; // before the clock below: the running request keeps its own start time
 		}
+		requestStartNanos = Util.getNanos();
 		switch (request.getBodyCase()) {
 			case HELLO -> {
 				int theirs = request.getHello().getProtocolVersion();
@@ -207,7 +207,12 @@ public final class Lockstep {
 					sendError(id, Error.Code.NOT_READY, "call reset before step");
 					return;
 				}
-				simulation.applyActions(request.getStep());
+				try {
+					simulation.applyActions(request.getStep());
+				} catch (IllegalArgumentException e) {
+					sendError(id, Error.Code.BAD_REQUEST, e.getMessage());
+					return;
+				}
 				startTicks(id, Math.max(1, request.getStep().getTicks()));
 			}
 			case CLOSE -> {
