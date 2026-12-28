@@ -136,6 +136,7 @@ class Frame:
         if len(result.obs) != self.alive.shape[0]: 
             raise ValueError(f"result.obs has length {len(result.obs)}, expected {self.alive.shape[0]}")
 
+        self.has_smell = len(result.obs) > 0 and result.obs[0].HasField("smell")  # per scene: the same for every agent
         for i, obs in enumerate(result.obs):
             if obs.agent_id != i:
                  raise ValueError(f"result.obs[{i}] has agent_id {obs.agent_id}, expected {i}: Frame rows must be in agent_id order")
@@ -159,7 +160,6 @@ class Frame:
             self.container_open[i] = obs.container.open
             self.menu_type[i] = obs.container.menu_type
             self.craftable[i, list(obs.craftable)] = True
-            self.has_smell = obs.HasField("smell")
             for e in obs.events:
                 self.event_count[i, e.type] += 1 
                 self.event_amount[i, e.type] += e.amount 

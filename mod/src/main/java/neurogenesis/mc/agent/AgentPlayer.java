@@ -27,6 +27,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 import neurogenesis.mc.crafting.CraftableTracker;
 import neurogenesis.mc.input.AgentInput;
@@ -55,6 +56,7 @@ public final class AgentPlayer extends ServerPlayer {
 	private Vec2 moveVector = Vec2.ZERO;
 	private boolean crouchingInput;
 	private boolean prevJumpKey;
+	private @Nullable Entity attackTarget; // the entity being hit right now, for the ATTACKED event's target type
 
 	public AgentPlayer(MinecraftServer server, ServerLevel level, GameProfile profile, ClientInformation info, int agentId) {
 		super(server, level, profile, info);
@@ -305,6 +307,16 @@ public final class AgentPlayer extends ServerPlayer {
 	}
 
 	@Override
+	public void attack(Entity target) {
+		attackTarget = target;
+		try {
+			super.attack(target);
+		} finally {
+			attackTarget = null;
+		}
+	}
+
+	@Override
 	public void awardStat(Stat<?> stat, int count) {
 		super.awardStat(stat, count);
 		Object value = stat.getValue();
@@ -320,7 +332,8 @@ public final class AgentPlayer extends ServerPlayer {
 		} else if (stat.getType() == Stats.CUSTOM && Stats.DAMAGE_TAKEN.equals(value)) {
 			event(Event.Type.DAMAGE, 0, count / 10.0F);
 		} else if (stat.getType() == Stats.CUSTOM && Stats.DAMAGE_DEALT.equals(value)) {
-			event(Event.Type.ATTACKED, 0, count / 10.0F);
+			event(Event.Type.ATTACKED, attackTarget == null ? 0 : BuiltInRegistries.ENTITY_TYPE.getId(attackTarget.getType()),
+				count / 10.0F);
 		}
 	}
 

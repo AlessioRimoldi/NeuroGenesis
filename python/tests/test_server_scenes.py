@@ -205,3 +205,83 @@ def test_bad_scenes_are_rejected(client):
         with pytest.raises(McError) as err:
             client.reset(seed=1, scene=scene)
         assert err.value.code == control_pb2.Error.BAD_REQUEST
+
+
+# ------------------------------------------------------------------------------------- idle levels, leftovers (review)
+
+ITEMS_IN_LEVEL = "@e[type=minecraft:item,x=0,y=0,z=0,distance=..100000]"   # a position argument: this level only
+
+
+def _probe_age(rcon, level):
+    import re
+
+    out = rcon.command(f"execute in {level} run data get entity @e[tag=ng_probe,x=0,y=0,z=0,distance=..100000,limit=1] Age")
+    found = re.findall(r"entity data: (-?\d+)", out)
+    assert found, out
+    return int(found[0])
+
+
+def _summon_probe(rcon, level):
+    rcon.command(f"execute in {level} run kill @e[tag=ng_probe,x=0,y=0,z=0,distance=..100000]")
+    out = rcon.command(f'execute in {level} run summon minecraft:item 0.5 250 0.5 '
+                       '{Item:{id:"minecraft:stick",count:1},NoGravity:1b,Tags:["ng_probe"]}')
+    assert "Summoned" in out, out
+
+
+def test_only_the_current_scene_level_is_simulated(client, rcon):
+    """A generated level kept for later resets does not tick while the episode runs in the arena, and ticks again
+    once a reset makes it current. A probe entity's Age counts the ticks its level ran."""
+    generated = SceneCfg(world=GeneratedCfg(seed=7), region=RegionCfg(size=(16, 16)))
+    level = client.reset(seed=1, scene=generated, agents=[agent("a")]).episode.level
+    _summon_probe(rcon, level)
+    client.step(ticks=5)
+    assert _probe_age(rcon, level) == 5                  # the current scene ticks
+    client.reset(seed=1, scene=SceneCfg(), agents=[agent("a")])
+    client.step(ticks=20)
+    assert _probe_age(rcon, level) == 5                  # kept, but not simulated while the arena runs
+    client.reset(seed=1, scene=generated, agents=[agent("a")], settle_ticks=0)   # restored: the probe is gone
+    _summon_probe(rcon, level)
+    client.step(ticks=20)
+    assert _probe_age(rcon, level) == 20                 # current again: simulated again
+
+
+def test_a_client_that_leaves_leaves_a_clean_scene(rcon):
+    """When the Python client disconnects, the scene is restored: the last episode's food is gone."""
+    from neurogenesis.mc import McClient
+
+    from conftest import HOST, PORT
+
+    with McClient(HOST, PORT, connect_timeout=10.0, timeout=60.0) as c:
+        level = c.reset(seed=1, scene=SceneCfg(food=FoodCfg(count=3)), agents=[agent("a")]).episode.level
+        assert rcon.command(f"execute in {level} as {ITEMS_IN_LEVEL} run data get entity @s Pos").count("entity data") == 3
+    out = rcon.command(f"execute in {level} as {ITEMS_IN_LEVEL} run data get entity @s Pos")
+    assert out.count("entity data") == 0, out
+
+
+def test_assets_never_write_outside_the_restored_area(client, rcon):
+    """A 16 x 16 arena restores blocks x in [-32, 48): a box reaching x = 59 is cut there, so nothing outlives it."""
+    long_box = Box("minecraft:stone", (60, 1, 1), at=(0, 70, 0))
+    level = client.reset(seed=1, scene=SceneCfg(world=ArenaCfg(size=(16, 16)), assets=[long_box]),
+                         agents=[agent("a", pos=(8.5, 64, 8.5))]).episode.level
+    assert _block_is(rcon, level, (40, 70, 0), "minecraft:stone")
+    assert _block_is(rcon, level, (55, 70, 0), "minecraft:air")
+    client.reset(seed=1, scene=SceneCfg(world=ArenaCfg(size=(16, 16))), agents=[agent("a", pos=(8.5, 64, 8.5))])
+    assert _block_is(rcon, level, (40, 70, 0), "minecraft:air")
+
+
+def test_food_can_be_picked_up_in_the_first_episode_of_new_terrain(client, rcon):
+    """New terrain's chunks reach the entity system a moment after they are generated: the reset waits for that, so
+    the first episode's entities are active (before, an apple at the agent's feet stayed there for ~1 s of wall time)."""
+    def fresh(seed):
+        scene = SceneCfg(world=GeneratedCfg(seed=seed), region=RegionCfg(size=(24, 24)))
+        return client.reset(seed=1, scene=scene, agents=[agent("a")])
+
+    r = fresh(88)
+    if not r.episode.base_rebuilt:   # 88 was already the generated scene: switch, so the terrain is new
+        r = fresh(89)
+    assert r.episode.base_rebuilt
+    a = r.obs[0].pos
+    rcon.command(f'execute in {r.episode.level} run summon minecraft:item {a.x} {a.y + 0.2} {a.z} '
+                 '{Item:{id:"minecraft:apple",count:1}}')
+    picked = sum(len(_events(client.step(ticks=1).obs[0], "PICKED_UP")) for _ in range(20))
+    assert picked == 1

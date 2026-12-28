@@ -63,22 +63,26 @@ public final class AssetPlacer {
 		}
 	}
 
-	/** Places one copy at {@code pos}; false if it did not fit (a feature or structure can refuse a spot). */
-	public static boolean place(ServerLevel level, Asset asset, BlockPos pos, long seed) {
+	/**
+	 * Places one copy at {@code pos}; false if it did not fit (a feature or structure can refuse a spot). Boxes,
+	 * structures and templates are cut at {@code limit} (the blocks the next reset restores), so nothing they place
+	 * outlives the episode; features are small enough for the margin around the region (trees, lakes, ores).
+	 */
+	public static boolean place(ServerLevel level, Asset asset, BlockPos pos, long seed, BoundingBox limit) {
 		RandomSource random = RandomSource.create(seed);
 		return switch (asset.getKindCase()) {
-			case BOX -> box(level, asset, pos);
+			case BOX -> box(level, asset, pos, limit);
 			case FEATURE -> feature(level.getServer(), asset.getFeature().getId()).value()
 				.place(level, level.getChunkSource().getGenerator(), random, pos);
-			case STRUCTURE -> structure(level, structure(level.getServer(), asset.getStructure().getId()), pos, seed);
-			case TEMPLATE -> template(level, asset, pos, random);
+			case STRUCTURE -> structure(level, structure(level.getServer(), asset.getStructure().getId()), pos, seed, limit);
+			case TEMPLATE -> template(level, asset, pos, random, limit);
 			case ENTITY -> BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(asset.getEntity().getId()))
 				.spawn(level, pos, EntitySpawnReason.COMMAND) != null;
 			default -> false;
 		};
 	}
 
-	private static boolean box(ServerLevel level, Asset asset, BlockPos min) {
+	private static boolean box(ServerLevel level, Asset asset, BlockPos min, BoundingBox limit) {
 		var box = asset.getBox();
 		BlockState state = ArenaSpec.block(box.getBlock()).defaultBlockState();
 		var s = box.getSize();
@@ -91,7 +95,7 @@ public final class AssetPlacer {
 						continue;
 					}
 					pos.setWithOffset(min, dx, dy, dz);
-					if (level.isInValidBounds(pos)) {
+					if (level.isInValidBounds(pos) && limit.isInside(pos)) {
 						level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
 					}
 				}
@@ -100,7 +104,8 @@ public final class AssetPlacer {
 		return true;
 	}
 
-	private static boolean structure(ServerLevel level, Holder.Reference<Structure> holder, BlockPos pos, long seed) {
+	private static boolean structure(ServerLevel level, Holder.Reference<Structure> holder, BlockPos pos, long seed,
+									 BoundingBox limit) {
 		ChunkGenerator generator = level.getChunkSource().getGenerator();
 		RandomState randomState = level.getChunkSource().randomState();
 		StructureStart start = holder.value().generate(holder, level.dimension(), level.registryAccess(), generator,
@@ -114,14 +119,17 @@ public final class AssetPlacer {
 		ChunkPos max = new ChunkPos(SectionPos.blockToSectionCoord(bb.maxX()), SectionPos.blockToSectionCoord(bb.maxZ()));
 		RandomSource random = RandomSource.create(seed);
 		ChunkPos.rangeClosed(min, max).forEach(c -> {
-			level.getChunk(c.x(), c.z()); // generate/load chunks the structure reaches beyond the region
+			if (!limit.isInside(c.getMinBlockX(), limit.minY(), c.getMinBlockZ())) {
+				return; // a chunk the next reset would not restore (limit is whole chunks)
+			}
+			level.getChunk(c.x(), c.z()); // load chunks the structure reaches beyond the region (within the margin)
 			start.placeInChunk(level, level.structureManager(), generator, random,
 				new BoundingBox(c.getMinBlockX(), level.getMinY(), c.getMinBlockZ(), c.getMaxBlockX(), level.getMaxY() + 1, c.getMaxBlockZ()), c);
 		});
 		return true;
 	}
 
-	private static boolean template(ServerLevel level, Asset asset, BlockPos pos, RandomSource random) {
+	private static boolean template(ServerLevel level, Asset asset, BlockPos pos, RandomSource random, BoundingBox limit) {
 		Optional<StructureTemplate> template = level.getStructureTemplateManager().get(Identifier.parse(asset.getTemplate().getId()));
 		if (template.isEmpty()) {
 			return false;
@@ -133,7 +141,7 @@ public final class AssetPlacer {
 			case ROTATION_RANDOM -> Rotation.getRandom(random);
 			default -> Rotation.NONE;
 		};
-		StructurePlaceSettings settings = new StructurePlaceSettings().setRotation(rotation);
+		StructurePlaceSettings settings = new StructurePlaceSettings().setRotation(rotation).setBoundingBox(limit);
 		return template.get().placeInWorld(level, pos, pos, settings, random, Block.UPDATE_CLIENTS);
 	}
 

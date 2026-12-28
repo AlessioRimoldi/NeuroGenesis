@@ -11,7 +11,8 @@ values in every field) with 1 and 4 agents. Contracts:
   probed once, on the placeholder);
 - action term func(env, a, msgs, **params), a (N, dim) float32 -> writes into the given messages in place: still N
   messages with agent ids 0..N-1; a ±1 action changes some message; agent i's message depends on row i only; a is
-  left alone. A bare action term runs as ActTerm(func) does: dim 1, default params;
+  left alone; a slice of the wrong width (e.g. one column more than its params use) raises ValueError. A bare
+  action term runs as ActTerm(func) does: dim 1, default params;
 - reward term func(env, **params) -> (N,) finite numbers;
 - termination term func(env, **params) -> (N,) values that turn into bools;
 - no term changes the Frames it reads;
@@ -234,6 +235,14 @@ def test_action_term_agents_do_not_mix(term):
     env = env_in("busy-4")
     a = np.random.default_rng(0).uniform(-1, 1, (4, 1)).astype(np.float32)
     assert_rows_do_not_mix(lambda x: run_action_term(term, env, x), a)
+
+
+@pytest.mark.parametrize("term", ACTION_TERMS)
+def test_action_term_rejects_a_slice_of_the_wrong_width(term):
+    """An ActTerm dim that does not match the term's params is a config mistake: no silent ignored or missing columns."""
+    env = env_in("busy-4")
+    with pytest.raises(ValueError):
+        run_action_term(term, env, np.zeros((4, 2)))
 
 
 @pytest.mark.parametrize("term", ACTION_TERMS)

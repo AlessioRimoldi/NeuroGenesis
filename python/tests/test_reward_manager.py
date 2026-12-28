@@ -199,6 +199,15 @@ def test_inactive_agents_sums_do_not_grow():
     np.testing.assert_allclose(m.episode_sums["one"], [2.0, 1.0, 1.0])
 
 
+def test_inactive_agents_get_zero_even_from_nan():
+    """An inactive agent's Frame row can hold anything: its reward is 0, not NaN (NaN * 0 is NaN)."""
+    env = fake_env()
+    m = manager(env, bad=RewTerm(lambda e: np.array([1.0, np.nan, np.inf]), 1.0))
+    r = m.compute(active=np.array([True, False, False]))
+    np.testing.assert_array_equal(r, [1.0, 0.0, 0.0])
+    np.testing.assert_array_equal(m.episode_sums["bad"], [1.0, 0.0, 0.0])
+
+
 def test_active_none_means_everyone():
     m = manager(fake_env(), food=RewTerm(food, 1.0))
     np.testing.assert_allclose(m.compute(active=None), m.compute(active=np.ones(3, dtype=bool)))

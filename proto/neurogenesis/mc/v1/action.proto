@@ -23,8 +23,8 @@ message AgentAction {
   bool use = 10;
 
   // Camera: the turn over the whole step, spread evenly over its ticks (protocol 4; before, all on the first tick).
-  float camera_dyaw = 11;      // degrees, positive = turn right
-  float camera_dpitch = 12;    // degrees, positive = look down
+  float camera_dyaw = 11;      // degrees, positive = turn right (finite: NaN or inf rejects the step)
+  float camera_dpitch = 12;    // degrees, positive = look down (pitch is clamped to [-90, 90])
 
   // One-shot.
   uint32 hotbar = 13;          // 0 = no change, 1-9 = select slot

@@ -3,7 +3,6 @@ package neurogenesis.mc.crafting;
 import java.util.ArrayList;
 import java.util.List;
 
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.StackedItemContents;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -71,8 +70,9 @@ public final class CraftableTracker {
 		return mix(h, agent.recipeBookVersion());
 	}
 
+	/** Item, components (e.g. which potion) and count: a stack that differs in any of them changes the fingerprint. */
 	private static long stackHash(ItemStack stack) {
-		return stack.isEmpty() ? 0 : BuiltInRegistries.ITEM.getId(stack.getItem()) * 131L + stack.getCount();
+		return stack.isEmpty() ? 0 : ItemStack.hashItemAndComponents(stack) * 131L + stack.getCount();
 	}
 
 	private static long mix(long h, long v) {

@@ -143,7 +143,9 @@ message Placement {
   optional Vec3d at = 1;       // x and z relative to the region's min corner; y absolute (or see on_surface)
   bool on_surface = 2;         // with `at`: replace y by the ground height at (x, z)
   uint32 count = 3;            // without `at`: number of random copies (default 1)
-  float min_dist = 4;          // without `at`: minimum distance from agent spawns and earlier random assets
+  // Without `at`: minimum distance from the spawn points of agents with an explicit spawn_pos and from earlier
+  // random assets (random agent spawns are chosen after the assets, and avoid them by standing on free ground).
+  float min_dist = 4;
 }
 
 message FoodConfig {
@@ -162,6 +164,7 @@ message FoodConfig {
 // Diffusing "smell" emitted by food sources: a 3-D field over the air of the region, one cell per block. Solid
 // blocks do not let it through, so a wall blocks smell unless there is a way around it, and a cliff blocks it only
 // when the way around is longer than the decay length. See sense/SmellField.
+// Every number below reads 0 (unset) as its default, so 0 itself cannot be asked for; decay is capped at 0.99.
 message SmellConfig {
   reserved 2;                  // cell_size: cells are always one block
   bool enabled = 1;
@@ -192,7 +195,9 @@ message AgentConfig {
   optional float health = 5;       // default 20
   optional int32 food = 6;         // default 20
   repeated ItemStack inventory = 7;
-  bool respawn_on_death = 8;       // false: death is terminal until the next reset
+  // true: the agent respawns at once, at a random standable spot in the region with a random yaw (not its spawn
+  // point), with full health and an empty inventory; false: death is terminal until the next reset.
+  bool respawn_on_death = 8;
   RecipeUnlock recipes = 9;        // which recipes the agent's recipe book contains
   bool on_surface = 10;            // with spawn_pos: replace y by the ground height at (x, z)
 }

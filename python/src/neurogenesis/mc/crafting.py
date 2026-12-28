@@ -60,7 +60,7 @@ class RecipeBook:
 
     def find(self, name: str, station: int | None = None) -> control_pb2.RecipeInfo:
         """Finds a recipe by recipe id ("minecraft:oak_planks") or result item; prefers the recipe id."""
-        if not name.startswith("minecraft:") and ":" not in name:
+        if ":" not in name:
             name = f"minecraft:{name}"
         if name in self._by_recipe and (station is None or self._by_recipe[name].station == station):
             return self._by_recipe[name]
@@ -78,23 +78,25 @@ class RecipeBook:
 
 def craft(
     agent_id: int,
-    recipe: control_pb2.RecipeInfo | int,
+    recipe: control_pb2.RecipeInfo,
     *,
-    all: bool = False,
+    max_sets: bool = False,
     open_inventory: bool = True,
 ) -> action_pb2.AgentAction:
     """One step that crafts ``recipe``: (open the inventory,) place it with the recipe book, take the result.
 
-    With ``all=True`` the recipe is placed as many times as the inventory allows and the whole result is taken.
-    For a crafting table or furnace, open its screen first (look at it and ``use``) and pass
+    ``recipe`` is a RecipeInfo (``RecipeBook.find`` or ``RecipeBook[display_id]``): its station says where the result
+    is. With ``max_sets=True`` the recipe is placed as many times as the inventory allows and the whole result is
+    taken. For a crafting table or furnace, open its screen first (look at it and ``use``) and pass
     ``open_inventory=False``. Furnace results take time: place now, take the result (slot 2) later.
     """
-    rid = recipe if isinstance(recipe, int) else recipe.display_id
-    station = None if isinstance(recipe, int) else recipe.station
-    take = [] if station in (Station.FURNACE, Station.BLAST_FURNACE, Station.SMOKER) else [(0, 0, "quick_move")]
+    if not isinstance(recipe, control_pb2.RecipeInfo):
+        raise TypeError("craft() needs a RecipeInfo (e.g. RecipeBook(spec)[display_id]): a bare display id does not "
+                        "say whether slot 0 is the result (crafting) or the input (furnaces)")
+    smelting = recipe.station in (Station.FURNACE, Station.BLAST_FURNACE, Station.SMOKER)
     return action(
         agent_id,
         inventory="open" if open_inventory else None,
-        recipes=[(rid, all)],
-        clicks=take,
+        recipes=[(recipe.display_id, max_sets)],
+        clicks=[] if smelting else [(0, 0, "quick_move")],   # in a furnace, slot 0 is the input
     )

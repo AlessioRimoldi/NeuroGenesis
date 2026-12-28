@@ -11,7 +11,7 @@ from neurogenesis.mc.framing import read_frame, write_frame
 from neurogenesis.mc.scene import SceneCfg
 from neurogenesis.mc.v1 import action_pb2, control_pb2, scene_pb2
 
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 DEFAULT_PORT = 25570
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_CONNECTION_TIMEOUT = 60.0
@@ -24,7 +24,10 @@ class McError(RuntimeError):
 
     def __init__(self, code: int, message: str):
         self.code = code
-        self.code_name = control_pb2.Error.Code.Name(code)
+        try:
+            self.code_name = control_pb2.Error.Code.Name(code)
+        except ValueError:   # a code this client does not know (e.g. from a newer server): keep the message
+            self.code_name = f"error code {code}"
         super().__init__(f"{self.code_name}: {message}")
 
 
@@ -41,12 +44,19 @@ class McClient:
         client_name: str = DEFAULT_CLIENT_NAME,
     ):
         self._sock = _connect_with_retry(host, port, connect_timeout)
-        self._sock.settimeout(timeout)
-        self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self._next_id = 1
-        self.spec: control_pb2.Spec = self._call(
-            control_pb2.Request(hello=control_pb2.Hello(protocol_version=PROTOCOL_VERSION, client_name=client_name))
-        ).spec
+        self._broken: str | None = None   # why the connection was dropped, if a call failed on the socket
+        try:
+            self._sock.settimeout(timeout)
+            self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.spec: control_pb2.Spec = self._call(
+                control_pb2.Request(hello=control_pb2.Hello(protocol_version=PROTOCOL_VERSION, client_name=client_name))
+            ).spec
+        except BaseException:   # a failed handshake leaves no socket behind
+            if self._sock is not None:
+                self._sock.close()
+                self._sock = None
+            raise
         if self.spec.protocol_version != PROTOCOL_VERSION:
             self.close()
             raise McError(control_pb2.Error.PROTOCOL_MISMATCH,
@@ -113,15 +123,23 @@ class McClient:
 
     def _call(self, request: control_pb2.Request) -> control_pb2.Response:
         if self._sock is None:
-            raise ConnectionError("client is closed")
+            raise ConnectionError(f"client is closed{f' ({self._broken})' if self._broken else ''}")
         request.request_id = self._next_id
         self._next_id += 1
-        write_frame(self._sock, request.SerializeToString())
-        response = control_pb2.Response.FromString(read_frame(self._sock))
-        if response.request_id != request.request_id:
-            raise ConnectionError(
-                f"response id {response.request_id} does not match request id {request.request_id}"
-            )
+        try:
+            write_frame(self._sock, request.SerializeToString())
+            response = control_pb2.Response.FromString(read_frame(self._sock))
+            if response.request_id != request.request_id:
+                raise ConnectionError(
+                    f"response id {response.request_id} does not match request id {request.request_id}"
+                )
+        except Exception as e:
+            # A timeout or a broken stream leaves the connection out of step with the server (a late answer may
+            # still arrive): drop it, so later calls fail at once instead of reading stale answers.
+            self._broken = f"an earlier call failed: {e!r}; make a new client"
+            self._sock.close()
+            self._sock = None
+            raise
         if response.WhichOneof("body") == "error":
             raise McError(response.error.code, response.error.message)
         return response

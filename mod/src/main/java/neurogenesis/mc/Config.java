@@ -7,7 +7,9 @@ public record Config(String bindAddress, int port, boolean controlEnabled, doubl
 	public static final int DEFAULT_PORT = 25570;
 
 	public static Config load() {
-		String bind = get("neurogenesis.bind", "NG_CONTROL_BIND", "0.0.0.0");
+		// The control protocol has no authentication: loopback only unless asked (Docker sets 0.0.0.0 inside the
+		// container, whose port is published on the host's loopback only).
+		String bind = get("neurogenesis.bind", "NG_CONTROL_BIND", "127.0.0.1");
 		int port = Integer.parseInt(get("neurogenesis.port", "NG_CONTROL_PORT", Integer.toString(DEFAULT_PORT)));
 		// Fabric's GameTest runner sets this property; tests drive agents directly, without the socket.
 		boolean gameTest = System.getProperty("fabric-api.gametest") != null;

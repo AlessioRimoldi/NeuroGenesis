@@ -1,7 +1,11 @@
 """Manages McCLient lifecycle, converts protobuf to numpy"""
+import copy
 from dataclasses import dataclass, field
 
 from collections.abc import Sequence
+
+import numpy as np
+
 from neurogenesis.mc.client import (McClient, 
                                     DEFAULT_PORT,
                                     DEFAULT_CLIENT_NAME,
@@ -32,7 +36,10 @@ class EnvCfg:
 
 class Env:
     def __init__(self, cfg: EnvCfg | None = None, client = None):
-        self.cfg = cfg or EnvCfg()
+        # own copy: envs built from one (task) cfg must not share term objects or their state
+        self.cfg = copy.deepcopy(cfg) if cfg is not None else EnvCfg()
+        if not self.cfg.agents:
+            raise ValueError("cfg.agents is empty: an env needs at least one agent")
         self.client = client if client is not None else McClient(
             host = self.cfg.host,
             port= self.cfg.port,
@@ -50,8 +57,9 @@ class Env:
         self.observation_manager = ObservationManager(self.cfg.observations, self)
         self.action_manager = ActionManager(self.cfg.actions, self)
         self.episode_length = 0
-        self.episode_index = 0
+        self.episode = None  # EpisodeInfo of the current episode, from the last reset
         self.next_seed = self.cfg.seed
+        self.rng = np.random.default_rng(self.cfg.seed)  # re-seeded with the episode's seed at every reset
     
     def  __enter__(self):
         return self
@@ -86,17 +94,22 @@ class Env:
         self.prev_frame = Frame.zeros(self.sizes)
         self.prev_frame.fill(result, result.episode)
         self.episode_length = 0
-        self.episode_index += 1
+        self.rng = np.random.default_rng(seed)
         self.observation_manager.reset()
-        return self.observation_manager.compute()
+        return self.observation_manager.compute(), {}
         
+    def check_reset(self):
+        if self.episode is None:
+            raise RuntimeError("call reset() before step()")
+
     def step(self, actions):
+        self.check_reset()
         msgs = self.action_manager.process(actions)
         result = self.client.step(msgs, ticks=self.cfg.decimation)
         self.frame, self.prev_frame = self.prev_frame, self.frame
         self.frame.fill(result, self.episode)
         self.episode_length += 1
-        return self.observation_manager.compute()
+        return self.observation_manager.compute(), {}
 
     def close(self):
         self.client.close()

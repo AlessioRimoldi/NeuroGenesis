@@ -191,11 +191,13 @@ class Error(_message.Message):
         NOT_READY: _ClassVar[Error.Code]
         PROTOCOL_MISMATCH: _ClassVar[Error.Code]
         INTERNAL: _ClassVar[Error.Code]
+        BUSY: _ClassVar[Error.Code]
     UNKNOWN: Error.Code
     BAD_REQUEST: Error.Code
     NOT_READY: Error.Code
     PROTOCOL_MISMATCH: Error.Code
     INTERNAL: Error.Code
+    BUSY: Error.Code
     CODE_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
     code: Error.Code

@@ -18,7 +18,7 @@ import neurogenesis.mc.world.NgCommand;
 /** Common entrypoint: runs on the dedicated server and (in M2) inside a client's integrated server. */
 public class NeuroGenesisMod implements ModInitializer {
 	public static final String MOD_ID = "neurogenesis";
-	public static final int PROTOCOL_VERSION = 4;
+	public static final int PROTOCOL_VERSION = 5;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	private static volatile @Nullable Lockstep lockstep;

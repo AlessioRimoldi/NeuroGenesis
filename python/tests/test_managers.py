@@ -2,7 +2,8 @@
 
 Written from the manager's contract, not from its code:
 - a term is func(env, **params) and returns one row per agent: an array (N, *shape);
-- each term goes noise (only in noisy groups) -> clip -> scale, and comes out as float32;
+- each term goes noise (only in noisy groups) -> clip -> scale, and comes out as float32; noise is noise(x, rng)
+  with rng the env's numpy Generator (env.rng, seeded by the env at every reset), so noisy runs are reproducible;
 - a concatenated group is one (N, D) array, each term flattened per agent, in config order;
   any other group is a dict of the terms' arrays, in config order;
 - spaces describe one agent and are known as soon as the manager exists;
@@ -30,6 +31,7 @@ class FakeEnv:
     """Stands in for envs.core.Env without a server: the parts terms read (frame, prev_frame, n_agents)."""
 
     def __init__(self, n: int = 3):
+        self.rng = np.random.default_rng(0)
         self.set_agents(n)
 
     def set_agents(self, n: int) -> None:
@@ -259,13 +261,13 @@ def test_clip_then_scale():
 def test_noise_then_clip():
     env = fake_env(2)
     env.frame.smell[:] = [[0.5, 0.0], [0.25, 0.75]]
-    out = policy(env, noisy=True, smell=ObsTerm(smell, noise=lambda x: x + 10, clip=(0, 1), scale=2.0))
+    out = policy(env, noisy=True, smell=ObsTerm(smell, noise=lambda x, rng: x + 10, clip=(0, 1), scale=2.0))
     np.testing.assert_allclose(out, [[2.0, 2.0], [2.0, 2.0]])   # noise after the clip would leave the bounds
 
 
 def test_noise_only_in_noisy_groups():
     env = fake_env()
-    add_one = lambda x: x + 1
+    add_one = lambda x, rng: x + 1
     quiet = policy(env, noisy=False, smell=ObsTerm(smell, noise=add_one))
     np.testing.assert_allclose(quiet, env.frame.smell)
     noisy = policy(env, noisy=True, smell=ObsTerm(smell, noise=add_one), food=ObsTerm(food))
@@ -273,8 +275,15 @@ def test_noise_only_in_noisy_groups():
     np.testing.assert_allclose(noisy[:, 2], env.frame.food)   # a term without noise stays exact
 
 
+def test_noise_gets_the_envs_rng():
+    env = fake_env()
+    seen = []
+    policy(env, noisy=True, smell=ObsTerm(smell, noise=lambda x, rng: seen.append(rng) or x))
+    assert seen and all(r is env.rng for r in seen)
+
+
 def test_noise_keeps_float32():
-    out = policy(fake_env(), noisy=True, smell=ObsTerm(smell, noise=lambda x: x + np.ones(x.shape, np.float64)))
+    out = policy(fake_env(), noisy=True, smell=ObsTerm(smell, noise=lambda x, rng: x + np.ones(x.shape, np.float64)))
     assert out.dtype == np.float32
 
 
@@ -322,7 +331,7 @@ def test_compute_does_not_change_the_data_it_reads(concatenate):
     smell_before, food_before = env.frame.smell.copy(), env.frame.food.copy()
     m = manager(
         env, concatenate=concatenate, noisy=True,
-        smell=ObsTerm(smell, noise=lambda x: x + 1, clip=(0, 0.3), scale=2.0), food=ObsTerm(food, scale=0.05),
+        smell=ObsTerm(smell, noise=lambda x, rng: x + 1, clip=(0, 0.3), scale=2.0), food=ObsTerm(food, scale=0.05),
     )
     for _ in range(3):
         m.compute()
@@ -393,7 +402,7 @@ class Drift:
         self.calls = 0
         self.resets = []
 
-    def __call__(self, x):
+    def __call__(self, x, rng):
         self.calls += 1
         return x + self.calls
 

@@ -10,10 +10,11 @@ UNREACHABLE = 1   # a port nothing listens on: an env that ignores the given cli
 class FakeClient:
     """A scripted server. Every agent stands still with full health unless the test says otherwise:
     give(i, n) and die(i, respawn) happen in the next result (a reset's or a step's), set(i, ...) holds until the
-    next reset. Like the real server, a respawned agent is already alive again in the result of its death step."""
+    next reset. Like the real server, a respawned agent is already alive again in the result of its death step, and
+    episode_tick counts from the start of the reset, settle ticks included (the reset's result reads settle_ticks)."""
 
     def __init__(self):
-        self.spec = control_pb2.Spec(protocol_version=4, recipe_vocab=[control_pb2.RecipeInfo(display_id=i) for i in range(3)])
+        self.spec = control_pb2.Spec(protocol_version=5, recipe_vocab=[control_pb2.RecipeInfo(display_id=i) for i in range(3)])
         self.resets = []   # the arguments of every reset
         self.steps = []    # {"actions": [AgentAction], "ticks": int} of every step
         self.closed = False
@@ -24,10 +25,10 @@ class FakeClient:
 
     # the McClient calls the env makes
 
-    def reset(self, *, seed=0, agents=(), **kwargs):
-        self.resets.append({"seed": seed, "agents": list(agents), **kwargs})
+    def reset(self, *, seed=0, agents=(), settle_ticks=5, **kwargs):
+        self.resets.append({"seed": seed, "agents": list(agents), "settle_ticks": settle_ticks, **kwargs})
         self.n = len(self.resets[-1]["agents"])
-        self.episode_tick = 0
+        self.episode_tick = settle_ticks
         self._fields = {}
         episode = control_pb2.EpisodeInfo(level="fake:level", region_min_x=100, region_min_z=200, region_size_x=16,
                                           region_size_z=16, min_y=-64, max_y=320)

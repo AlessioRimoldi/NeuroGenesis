@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fneurogenesis/mc/v1/common.proto\x12\x12neurogenesis.mc.v1\"(\n\x05Vec3d\x12\t\n\x01x\x18\x01 \x01(\x01\x12\t\n\x01y\x18\x02 \x01(\x01\x12\t\n\x01z\x18\x03 \x01(\x01\"(\n\x05Vec3i\x12\t\n\x01x\x18\x01 \x01(\x05\x12\t\n\x01y\x18\x02 \x01(\x05\x12\t\n\x01z\x18\x03 \x01(\x05\"4\n\tItemStack\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05\x63ount\x18\x02 \x01(\x05\x12\x0c\n\x04slot\x18\x03 \x01(\x05\x42\x1c\n\x18neurogenesis.mc.proto.v1P\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fneurogenesis/mc/v1/common.proto\x12\x12neurogenesis.mc.v1\"(\n\x05Vec3d\x12\t\n\x01x\x18\x01 \x01(\x01\x12\t\n\x01y\x18\x02 \x01(\x01\x12\t\n\x01z\x18\x03 \x01(\x01\"(\n\x05Vec3i\x12\t\n\x01x\x18\x01 \x01(\x05\x12\t\n\x01y\x18\x02 \x01(\x05\x12\t\n\x01z\x18\x03 \x01(\x05\"B\n\tItemStack\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05\x63ount\x18\x02 \x01(\x05\x12\x11\n\x04slot\x18\x03 \x01(\x05H\x00\x88\x01\x01\x42\x07\n\x05_slotB\x1c\n\x18neurogenesis.mc.proto.v1P\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,5 +37,5 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_VEC3I']._serialized_start=97
   _globals['_VEC3I']._serialized_end=137
   _globals['_ITEMSTACK']._serialized_start=139
-  _globals['_ITEMSTACK']._serialized_end=191
+  _globals['_ITEMSTACK']._serialized_end=205
 # @@protoc_insertion_point(module_scope)

@@ -65,8 +65,26 @@ def test_agent_game_mode_is_optional():
 def test_bad_names_are_rejected_in_python():
     with pytest.raises(ValueError):
         GeneratedCfg(dimension="moon").to_proto()
+    with pytest.raises(ValueError, match="valid"):
+        SceneCfg(game_mode="hardcore").to_proto()
+    with pytest.raises(ValueError, match="valid"):
+        agent("a", game_mode="hardcore")
     with pytest.raises(ValueError):
         Template("x:y", rotation="sideways").to_proto()
+
+
+@pytest.mark.parametrize("field", ["diffusion", "decay", "emission", "prewarm_ticks", "band_height",
+                                   "antenna_lateral", "antenna_forward", "decay_length"])
+def test_smell_values_the_server_would_replace_are_rejected(field):
+    """The server reads 0 as "use the default" (and caps decay at 0.99): say so instead of sending them."""
+    with pytest.raises(ValueError, match=field):
+        SmellCfg(**{field: 0}).to_proto()
+
+
+def test_smell_decay_above_the_cap_is_rejected():
+    with pytest.raises(ValueError, match="decay"):
+        SmellCfg(decay=0.995).to_proto()
+    SmellCfg(decay=0.99).to_proto()   # the cap itself is fine
 
 
 def test_relative_positions():

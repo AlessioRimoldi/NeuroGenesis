@@ -61,7 +61,7 @@ make down                     # stop and remove the server container
 | `make test` | Unit tests (Java and Python) | yes |
 | `make itest` | Integration tests against a running server | yes |
 | `make bench` | Lockstep throughput benchmark | yes |
-| `make watch` | Three smell-following agents at real-time speed (`scripts/watch.py --help` for options) | yes |
+| `make watch` | Three smell-following agents at real-time speed (`scripts/worm_env.py --help` for options) | yes |
 
 ### Server and in-game commands
 
@@ -100,7 +100,7 @@ NeuroGenesis/
 ├── mod/                        Fabric mod (Gradle, Java 25), runs inside the server
 ├── python/                     Python package `neurogenesis` and its tests
 ├── docker/mc/compose.yaml      the dedicated server (itzg/minecraft-server image)
-├── scripts/                    watch.py, bench_steps.py, gen_proto.sh
+├── scripts/                    worm_env.py, bench_steps.py, gen_proto.sh, make_templates.py, wait_for_server.py
 ├── res/videos/                 README media (the make watch recording)
 ├── Makefile                    the commands above
 ├── README.md
@@ -149,7 +149,7 @@ Python: mc.step(actions)
 | `agent.py` | **AgentCfg**: who takes part in an episode (spawn, health, hunger, inventory, game mode, recipes); `agent()` shortcut |
 | `scene.py` | **SceneCfg** and its parts (`ArenaCfg`, `GeneratedCfg`, `RegionCfg`, `RulesCfg`, assets, `FoodCfg`, `SmellCfg`): what an episode runs in |
 | `crafting.py` | **RecipeBook** lookup, menu slot layouts, `craft()` |
-| `rcon.py` | Sends server console commands (used by `watch.py` for `/ng pace`) |
+| `rcon.py` | Sends server console commands (used by `worm_env.py` for `/ng pace`) |
 | `v1/` | Code generated from `proto/` (`make proto`) |
 
 ## How it works
@@ -236,7 +236,7 @@ from neurogenesis.mc.crafting import RecipeBook, craft
 
 book = RecipeBook(mc.spec)
 mc.reset(agents=[agent("crafter", inventory=[("minecraft:oak_log", 3)])], craftable=True)
-r = mc.step([craft(0, book.find("minecraft:oak_planks"), all=True)])   # open inventory, place, take: 12 planks
+r = mc.step([craft(0, book.find("minecraft:oak_planks"), max_sets=True)])   # open inventory, place, take: 12 planks
 print([book.result_name(book[i]) for i in r.obs[0].craftable])        # e.g. crafting_table, stick, ...
 ```
 
