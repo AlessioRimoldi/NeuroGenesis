@@ -71,8 +71,18 @@ class ObservationManager:
                 group_out[group_name] = terms_out
         return group_out
 
-    def reset(self):
-        pass 
+    def reset(self, agents=None):
+        """Starts terms and noise with state (objects with a reset(agents) method, e.g. a history) over.
+
+        agents: None for every agent, else a bool mask or indices. Plain functions have no state and are skipped.
+        Returns {}: nothing to log, like the other managers' reset.
+        """
+        for group in self.cfg.groups.values():
+            for term in group.terms.values():
+                for part in (term.func, term.noise):
+                    if hasattr(part, "reset"):
+                        part.reset(agents)
+        return {}
 
 @dataclass
 class ActTerm:

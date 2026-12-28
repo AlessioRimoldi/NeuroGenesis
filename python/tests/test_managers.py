@@ -8,7 +8,10 @@ Written from the manager's contract, not from its code:
 - spaces describe one agent and are known as soon as the manager exists;
   a term's bounds are clip * scale (unbounded without clip);
 - the manager never changes the data it reads, and what it returns is the caller's to keep;
-- scale must be > 0, and a concatenated group needs at least one term.
+- scale must be > 0, and a concatenated group needs at least one term;
+- reset(agents=None) -> {}: a term or noise with state between steps (e.g. a history) is an object with __call__ and
+  reset(agents); the manager passes agents on (None: every agent, else a bool mask or indices), in every group.
+  Plain functions have no state and need nothing.
 """
 
 import numpy as np
@@ -359,3 +362,92 @@ def test_two_computes_share_no_arrays():
     b = m.compute()["policy"]["smell"]
     a[:] = -1
     np.testing.assert_allclose(b, env.frame.smell)
+
+
+# ---------------------------------------------------------------------------------------------------------- reset
+
+
+class Steps:
+    """A term with state: how many computes each agent has seen since its last reset."""
+
+    def __init__(self):
+        self.count = None
+
+    def __call__(self, env):
+        if self.count is None or len(self.count) != env.n_agents:
+            self.count = np.zeros(env.n_agents)
+        self.count += 1
+        return self.count[:, None].copy()
+
+    def reset(self, agents=None):
+        if agents is None:
+            self.count = None
+        else:
+            self.count[agents] = 0
+
+
+class Drift:
+    """Noise with state: adds 1 more on every call since its last reset (same for every agent)."""
+
+    def __init__(self):
+        self.calls = 0
+        self.resets = []
+
+    def __call__(self, x):
+        self.calls += 1
+        return x + self.calls
+
+    def reset(self, agents=None):
+        self.resets.append(agents)
+        self.calls = 0
+
+
+def test_reset_returns_an_empty_dict():
+    m = manager(fake_env(), smell=ObsTerm(smell), food=ObsTerm(food))
+    assert m.reset() == {}
+    assert m.reset(np.array([True, False, True])) == {}
+
+
+def test_reset_starts_stateful_terms_over():
+    env = fake_env()
+    m = manager(env, steps=ObsTerm(Steps()))
+    for _ in range(3):
+        m.compute()
+    m.reset()
+    np.testing.assert_array_equal(m.compute()["policy"], [[1], [1], [1]])
+
+
+@pytest.mark.parametrize("agents", [np.array([False, True, False]), np.array([1])])
+def test_reset_of_some_agents(agents):
+    env = fake_env()
+    m = manager(env, steps=ObsTerm(Steps()))
+    for _ in range(3):
+        before = m.compute()["policy"][:, 0]
+    m.reset(agents)
+    np.testing.assert_array_equal(m.compute()["policy"], [[before[0] + 1], [1], [before[2] + 1]])
+
+
+def test_reset_reaches_stateful_noise():
+    env = fake_env()
+    drift = Drift()
+    m = manager(env, noisy=True, food=ObsTerm(food, noise=drift))
+    m.compute()
+    m.compute()
+    mask = np.array([True, True, False])
+    m.reset(mask)
+    assert len(drift.resets) == 1 and drift.resets[0] is mask
+    np.testing.assert_allclose(m.compute()["policy"][:, 0], env.frame.food + 1)
+
+
+def test_reset_reaches_every_group():
+    env = fake_env()
+    a, b = Steps(), Steps()
+    m = ObservationManager(ObservationCfg({
+        "policy": ObsGroup({"steps": ObsTerm(a)}),
+        "critic": ObsGroup({"steps": ObsTerm(b)}, concatenate=False),
+    }), env)
+    m.compute()
+    m.reset()
+    out = m.compute()
+    np.testing.assert_array_equal(out["policy"], [[1], [1], [1]])
+    np.testing.assert_array_equal(out["critic"]["steps"], [[1], [1], [1]])
