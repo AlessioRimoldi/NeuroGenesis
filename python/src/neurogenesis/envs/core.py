@@ -51,6 +51,7 @@ class Env:
         self.action_manager = ActionManager(self.cfg.actions, self)
         self.episode_length = 0
         self.episode_index = 0
+        self.next_seed = self.cfg.seed
     
     def  __enter__(self):
         return self
@@ -67,8 +68,11 @@ class Env:
         return self.cfg.decimation*0.05
 
     def reset(self,seed = None):
+        # a given seed restarts the sequence: the resets after reset(seed=s) use s+1, s+2, ...
+        seed = self.next_seed if seed is None else seed
+        self.next_seed = seed + 1
         result = self.client.reset(
-            seed=self.cfg.seed + self.episode_index if seed is None else seed,
+            seed=seed,
             scene=self.cfg.scene,
             agents = self.cfg.agents,
             settle_ticks=self.cfg.settle_ticks,
@@ -83,6 +87,7 @@ class Env:
         self.prev_frame.fill(result, result.episode)
         self.episode_length = 0
         self.episode_index += 1
+        self.observation_manager.reset()
         return self.observation_manager.compute()
         
     def step(self, actions):

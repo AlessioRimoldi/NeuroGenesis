@@ -7,6 +7,10 @@ Contract:
 - max_episode_length = ceil(episode_length_s / step_dt) steps.
 - reset(seed=None) -> (obs, info): a new world episode; info["active"] (N,) bool, everyone True. Nothing that
   happened during the reset (settle ticks) is rewarded, and every episode sum starts at zero.
+- Episode seeds: cfg.seed, then +1 for every following reset (auto-resets included); reset(seed=s) restarts the
+  sequence at s, so the resets after a seeded one are reproducible.
+- Observation terms with state (see ObservationManager.reset) start over for everyone at every reset, before the
+  first observation, and for an agent that ended, from its next observation on.
 - step(actions) -> (obs, reward, terminated, truncated, info): reward (N,) float32, terminated and truncated (N,) bool.
   - Only agents active before the step take part: the others send no input (no keys, no turn), get reward 0 and are
     neither terminated nor truncated.
@@ -37,8 +41,10 @@ from neurogenesis.envs.managers import (
     TerminationCfg,
 )
 from neurogenesis.mc.agent import AgentCfg
-from neurogenesis.mc.v1 import control_pb2, observation_pb2
+from neurogenesis.mc.v1 import observation_pb2
 from neurogenesis.mc.v1.action_pb2 import AgentAction
+
+from fake_server import UNREACHABLE, FakeClient, sent
 
 try:
     from neurogenesis.envs.rl_env import RLEnv, RLEnvCfg
@@ -48,89 +54,12 @@ else:
     MISSING = None
 
 Event = observation_pb2.Event
-UNREACHABLE = 1   # a port nothing listens on: an env that ignores the given client fails fast
 
 
 @pytest.fixture(autouse=True)
 def _implemented():
     if MISSING is not None:
         pytest.fail(f"not implemented yet: {MISSING}")
-
-
-# ------------------------------------------------------------------------------------------------------ fake server
-
-
-class FakeClient:
-    """A scripted server. Every agent stands still with full health unless the test says otherwise:
-    give(i, n) and die(i, respawn) happen in the next result (a reset's or a step's), set(i, ...) holds until the
-    next reset. Like the real server, a respawned agent is already alive again in the result of its death step."""
-
-    def __init__(self):
-        self.spec = control_pb2.Spec(protocol_version=4, recipe_vocab=[control_pb2.RecipeInfo(display_id=i) for i in range(3)])
-        self.resets = []   # the arguments of every reset
-        self.steps = []    # {"actions": [AgentAction], "ticks": int} of every step
-        self.closed = False
-        self.n = 0
-        self.episode_tick = 0
-        self._events = {}   # agent -> [(type, amount)] for the next result
-        self._fields = {}   # agent -> {AgentObs field: value} until the next reset
-
-    # the McClient calls the env makes
-
-    def reset(self, *, seed=0, agents=(), **kwargs):
-        self.resets.append({"seed": seed, "agents": list(agents), **kwargs})
-        self.n = len(self.resets[-1]["agents"])
-        self.episode_tick = 0
-        self._fields = {}
-        episode = control_pb2.EpisodeInfo(level="fake:level", region_min_x=100, region_min_z=200, region_size_x=16,
-                                          region_size_z=16, min_y=-64, max_y=320)
-        return self._result(episode)
-
-    def step(self, actions=(), *, ticks=1):
-        sent = []
-        for a in actions:
-            copy = AgentAction()
-            copy.CopyFrom(a)
-            sent.append(copy)
-        self.steps.append({"actions": sent, "ticks": ticks})
-        self.episode_tick += ticks
-        return self._result()
-
-    def close(self):
-        self.closed = True
-
-    # scripting
-
-    def give(self, i, amount):
-        self._events.setdefault(i, []).append((Event.PICKED_UP, float(amount)))
-
-    def die(self, i, respawn):
-        self._events.setdefault(i, []).append((Event.DEATH, 0.0))
-        if not respawn:
-            self.set(i, alive=False, terminated=True, health=0.0)
-
-    def set(self, i, **fields):
-        self._fields.setdefault(i, {}).update(fields)
-
-    def _result(self, episode=None):
-        result = control_pb2.StepResult(tick=1000 + self.episode_tick, episode_tick=self.episode_tick)
-        if episode is not None:
-            result.episode.CopyFrom(episode)
-        for i in range(self.n):
-            o = result.obs.add(agent_id=i, name=f"a{i}", alive=True, health=20.0, food=20, saturation=5.0, air=300,
-                               inv_item=[0] * 41, inv_count=[0] * 41, inv_durability=[1.0] * 41)
-            o.pos.x, o.pos.y, o.pos.z = 100.5 + i, 64.0, 200.5
-            for name, value in self._fields.get(i, {}).items():
-                setattr(o, name, value)
-            for kind, amount in self._events.get(i, []):
-                o.events.add(type=kind, amount=amount)
-        self._events = {}
-        return result
-
-
-def sent(fake, i):
-    """The message agent i got in the last step (None if it got none)."""
-    return next((a for a in fake.steps[-1]["actions"] if a.agent_id == i), None)
 
 
 # ---------------------------------------------------------------------------------------------- terms and configs
@@ -174,6 +103,29 @@ def hurt(env):
 
 def late(env):
     return np.full(env.n_agents, env.episode_length >= env.max_episode_length)
+
+
+class Steps:
+    """An observation term with state: how many observations each agent has had since its last reset."""
+
+    def __init__(self):
+        self.count = None
+
+    def __call__(self, env):
+        if self.count is None or len(self.count) != env.n_agents:
+            self.count = np.zeros(env.n_agents, dtype=np.float32)
+        self.count += 1
+        return self.count[:, None].copy()
+
+    def reset(self, agents=None):
+        if agents is None:
+            self.count = None
+        else:
+            self.count[agents] = 0
+
+
+def with_steps():
+    return ObservationCfg({"policy": ObsGroup({"steps": ObsTerm(Steps())})})
 
 
 OBSERVATIONS = ObservationCfg({"policy": ObsGroup({"tick": ObsTerm(tick), "health": ObsTerm(health)})})
@@ -255,6 +207,24 @@ def test_reset_passes_the_seed():
     assert fake.resets[-1]["seed"] == 7
 
 
+def test_seeds_count_up_from_the_cfg_seed():
+    env, fake = make_env(1, seed=5)
+    for _ in range(3):
+        env.reset()
+    assert [r["seed"] for r in fake.resets] == [5, 6, 7]
+
+
+def test_a_seeded_reset_restarts_the_sequence():
+    env, fake = make_env(1, seed=5, episode_length_s=0.5)   # one step
+    env.reset()
+    env.reset(seed=100)
+    env.reset()
+    idle(env)   # time-out: the auto-reset goes on with the sequence
+    env.reset(seed=100)
+    env.reset()
+    assert [r["seed"] for r in fake.resets] == [5, 100, 101, 102, 100, 101]
+
+
 def test_what_happens_during_the_reset_is_not_rewarded():
     env, fake = make_env(2, episode_length_s=1.0)   # two steps
     fake.give(0, 5)                                  # picked up while settling
@@ -274,6 +244,23 @@ def test_reset_starts_the_sums_over():
     idle(env)
     *_, info = idle(env)
     np.testing.assert_allclose(info["episode"]["items"], [0.0])
+
+
+def test_reset_starts_the_observations_over():
+    env, _ = make_env(2, observations=with_steps())
+    env.reset()
+    for _ in range(3):
+        idle(env)
+    obs, _ = env.reset()
+    np.testing.assert_array_equal(obs["policy"], [[1], [1]])
+
+
+def test_env_reset_starts_the_observations_over():
+    fake = FakeClient()
+    env = Env(make_cfg(2, cfg_class=EnvCfg, observations=with_steps()), client=fake)
+    env.reset()
+    env.step(np.zeros((2, 2)))
+    np.testing.assert_array_equal(env.reset()["policy"], [[1], [1]])
 
 
 # ------------------------------------------------------------------------------------------------------------ step
@@ -402,6 +389,18 @@ def test_death_with_respawn_starts_a_new_trajectory():
     assert not terminated.any() and "episode" not in info
     *_, info = idle(env)                                          # time-out
     np.testing.assert_allclose(info["episode"]["items"], [2, 0])   # the new trajectory counted from zero
+
+
+def test_an_agent_that_ended_starts_its_observations_over():
+    env, fake = make_env(2, observations=with_steps())
+    env.reset()                                                   # steps [1, 1]
+    idle(env)                                                     # [2, 2]
+    fake.die(0, respawn=True)
+    obs, _, terminated, _, _ = idle(env)                          # [3, 3]: a0's last obs of the old trajectory
+    assert terminated.tolist() == [True, False]
+    np.testing.assert_array_equal(obs["policy"], [[3], [3]])
+    obs, *_ = idle(env)
+    np.testing.assert_array_equal(obs["policy"], [[1], [4]])
 
 
 def test_death_for_good_ends_the_agent():

@@ -37,6 +37,7 @@ class RLEnv(Env):
         ended = terminated | truncated
         if ended.any():
             info["episode"] = self.reward_manager.reset(ended)
+            self.observation_manager.reset(ended)
         died_this_step = self.frame.event_count[:, Event.DEATH] > 0
         respawned = ended & died_this_step & self.frame.alive
         self.active = self.active &(~ended | respawned)
